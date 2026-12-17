@@ -13,11 +13,11 @@ def check_upgrade(previous):
     token = authorize(pin, invitation)
     before = state(pin, token)
     assert ("notificationRelay" in before["serverFeatures"]) == (previous == "0.2.0")
-    assert ("notificationRelay:clawprint-push.crashprone.com" in before["serverFeatures"]) == (previous == "0.2.1")
+    assert ("notificationRelay:clawprint-push.crashprone.com" in before["serverFeatures"]) == (previous in ("0.2.1", "0.3.0"))
     path = before["cameraPath"]
     # This is the same down (no -v) and start performed in the upgrade guide.
     compose("down", "--timeout", "5")
-    ENV.update(CLAWPRINT_IMAGE_TAG="0.3.0", CLAWPRINT_RELAY="1")
+    ENV.update(CLAWPRINT_IMAGE_TAG="0.3.1", CLAWPRINT_RELAY="1")
     compose("up", "-d", "--wait", "--wait-timeout", "90")
     current = state(pin, token)
     assert "notificationRelay" not in current["serverFeatures"]
@@ -38,7 +38,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("This test requires assertions")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from-version", choices=["0.1.0", "0.2.0", "0.2.1"], default="0.1.0")
+    parser.add_argument("--from-version", choices=["0.1.0", "0.2.0", "0.2.1", "0.3.0"], default="0.1.0")
     args = parser.parse_args()
     try:
         check_upgrade(args.from_version)

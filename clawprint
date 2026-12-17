@@ -2,7 +2,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
-version=0.3.0
+version=0.3.1
 release="https://github.com/mthole/clawprint-server/releases/download/v$version"
 export CLAWPRINT_IMAGE_TAG="$version"
 image="clawprint-server:$version"

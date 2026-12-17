@@ -30,7 +30,7 @@ COPY packaging/*.py /app/
 COPY LICENSE /app/
 COPY --from=hls /package/LICENSE /app/licenses/hls.js/LICENSE
 COPY --from=hls /package/dist/hls.light.min.js /app/web/hls.light.min.js
-COPY Web/index.html Web/monitor.css Web/monitor.js Web/claw.svg /app/web/
+COPY Web/index.html Web/monitor.css Web/monitor.js Web/apple-touch-icon.png Web/favicon.ico /app/web/
 USER 1000:1000
 ENV CLAWPRINT_DATA=/data PORT=8443 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8443

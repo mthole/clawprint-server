@@ -34,7 +34,7 @@ extension HTTPAPI {
         if let webDirectory {
             let assets = [("index.html","text/html; charset=utf-8"),("monitor.css","text/css"),
                           ("monitor.js","text/javascript"),("hls.light.min.js","text/javascript"),
-                          ("claw.svg","image/svg+xml")]
+                          ("apple-touch-icon.png","image/png"),("favicon.ico","image/vnd.microsoft.icon")]
             for (file, type) in assets {
                 guard let data = try? Data(contentsOf: webDirectory.appendingPathComponent(file)) else { continue }
                 let uri: RouterPath = file == "index.html" ? "/" : RouterPath("/" + file)

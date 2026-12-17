@@ -27,7 +27,7 @@ svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.85;strok
 .pair{width:min(100%,414px);padding:clamp(21px,4vw,36px);box-shadow:0 14px 60px #0d10280b}
 .pair-head,.brand,.device,.actions,.read,.section-line,.mast .wrap,.job-top,.meter-line,.feed-tools,#loaded,.climate,.unit-head,.dry,footer,.hint,.buttons{display:flex;align-items:center}
 .pair-head,.brand{font-weight:760;letter-spacing:-.045em;font-size:22px;gap:11px}
-.pair-head img{width:40px;height:40px}
+.brand img,.pair-head img{display:block;flex:none;border-radius:23%}
 .pair h1{font-size:26px;line-height:1.2;letter-spacing:-.045em;margin:32px 0 9px}
 .pair p,dialog p{font-size:15px;color:var(--muted)}
 pre{font-size:15px;background:var(--soft);padding:13px 15px;border-radius:11px;margin:17px 0 25px}

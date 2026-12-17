@@ -34,7 +34,20 @@ def check():
     pin, invitation = code()
     phone = authorize(pin, invitation)
     original = state(pin, phone)
-    assert b"Clawprint" in fetch("/", {})[0]
+    page = fetch("/", {})[0]
+    assert b"Clawprint" in page
+    # The sign-in page and signed-in masthead share the iPhone artwork.
+    assert page.count(b'src="/apple-touch-icon.png"') == 2
+    assert b'rel="apple-touch-icon"' in page and b'href="/favicon.ico"' in page
+    icon, png = fetch("/apple-touch-icon.png", {})
+    assert png.getheader("Content-Type") == "image/png"
+    assert icon.startswith(b"\x89PNG\r\n\x1a\n") and icon[16:24] == b"\x00\x00\x00\xb4" * 2
+    favicon, ico = fetch("/favicon.ico", {})
+    assert ico.getheader("Content-Type") == "image/vnd.microsoft.icon"
+    assert favicon[:4] == b"\x00\x00\x01\x00"
+    entries = int.from_bytes(favicon[4:6], "little")
+    assert {favicon[6+16*i] for i in range(entries)} >= {16, 32}
+    print("PASS • dashboard artwork, home screen and browser icons", flush=True)
     assert len(fetch("/hls.light.min.js", {})[0]) > 100000
     fetch("/watch/status", {}, 401)
     login = {"Content-Type": "application/json", "Origin": BASE}

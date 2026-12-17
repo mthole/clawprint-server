@@ -38,12 +38,12 @@ For [optional notifications](SECURITY.md#optional-notifications), the server sen
 
 Install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). Check that `docker info` and `docker compose version` work on the server. You’ll also need `curl`, `tar` and `sha256sum`.
 
-In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.3.0/clawprint-0.3.0.tar.gz) automatically selects the right image for your CPU.
+In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.3.1/clawprint-0.3.1.tar.gz) automatically selects the right image for your CPU.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.3.0/clawprint-0.3.0.tar.gz -o clawprint-0.3.0.tar.gz &&
-tar -xzf clawprint-0.3.0.tar.gz &&
-cd clawprint-0.3.0
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.3.1/clawprint-0.3.1.tar.gz -o clawprint-0.3.1.tar.gz &&
+tar -xzf clawprint-0.3.1.tar.gz &&
+cd clawprint-0.3.1
 ```
 
 ### 2. Start the server
@@ -141,13 +141,13 @@ If you use automatic drying or filament deductions, let one system handle each t
 
 [Download and extract](#1-get-the-installer) the new installer next to the existing folder on the **same Linux server**. Keep your existing volumes and pairing. If you use notifications, update the app in TestFlight to 0.2 build 4 or later.
 
-Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0, 0.2.0 or 0.2.1) and run the following commands.
+Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0, 0.2.0, 0.2.1 or 0.3.0) and run the following commands.
 
 ```sh
-old=clawprint-0.2.1
+old=clawprint-0.3.0
 "$old/clawprint" stop &&
-cp -p "$old/.env" clawprint-0.3.0/.env &&
-cd clawprint-0.3.0 &&
+cp -p "$old/.env" clawprint-0.3.1/.env &&
+cd clawprint-0.3.1 &&
 ./clawprint start &&
 ./clawprint doctor --camera
 ```
@@ -223,7 +223,7 @@ This pilot targets one H2C per installation. The portable package has been teste
 ```sh
 git clone https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout v0.3.0
+git checkout v0.3.1
 ./clawprint build
 ./clawprint setup
 ```
