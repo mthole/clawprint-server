@@ -1,5 +1,7 @@
 # Clawprint for H2C
 
+**[Start with the step-by-step Mac and Linux guide](https://github.com/mthole/clawprint-server/blob/main/README.md)** to download the installer, answer each prompt and check the expected output. If you already have the installer, start below.
+
 This beta connects one Bambu Lab H2C to Clawprint on your iPhone. The server stays on your network. Setup uses Docker and the printer’s own LAN access code. Home Assistant is optional.
 
 ## Before you start
@@ -12,16 +14,21 @@ This beta connects one Bambu Lab H2C to Clawprint on your iPhone. The server sta
 
 ## Install
 
-In Terminal, open the folder containing this guide. On Linux use a shell on the Docker host. Run the commands interactively, one at a time.
+Open Terminal in the extracted folder containing both `clawprint` and `compose.yaml`. On Linux use a shell on the Docker host. Run the commands interactively, one at a time.
 
 ```sh
 ./clawprint setup
-./clawprint doctor --camera
 ```
 
 Enter the printer IP first. The **Docker host** is the Mac or home server, and the suggested IP should be its address on your home network. Press Return to accept a suggestion. Use the serial number shown on the printer itself. Nothing appears while you type the access code. The installer checks the server image against its bundled SHA-256 checksum and pins the camera relay by digest.
 
-Wait up to a minute for the first report. The check should confirm HTTPS, show how many AMS units reported, and receive a JPEG. One AMS and one AMS HT count as **two** units. The check discards the image. If it fails, see Troubleshooting below.
+Give the printer up to a minute to report, then check the connection.
+
+```sh
+./clawprint doctor --camera
+```
+
+The check should confirm HTTPS, show how many AMS units reported, and receive a JPEG. One AMS and one AMS HT count as **two** units. The check discards the image. If it fails, see Troubleshooting below.
 
 ## Pair
 
@@ -43,6 +50,10 @@ If scanning is awkward, maximize Terminal before running the command again. An 8
 
 The default is read-only **for the printer**. Paired phones can still see the camera, history and inventory and edit manual balances. There is no need to start a print, send a command, or heat a spool to test it. Push notifications and Live Activities are unavailable in this local beta. Print history is available in the app.
 
+## Paired phones
+
+Run `./clawprint devices` to list device IDs and pairing dates in UTC. Generate a separate code for each phone. Use `./clawprint revoke DEVICE_ID` with the 12-character ID to remove one phone. To replace the server certificate and unpair **all** phones, run `./clawprint rotate` and confirm the prompt.
+
 ## Options after the test
 
 - `./clawprint controls on` allows **every paired phone** to send supported printer commands. Review `./clawprint devices` first. To block them, run `./clawprint controls off`.
@@ -58,6 +69,7 @@ Changing server options restarts the relay briefly. Do this between jobs. These 
 | Docker unavailable | Start Docker and run `docker info` and `docker compose version` on the same machine. |
 | Cannot bind the host address | Choose the Docker host’s private IPv4 address. Check that port 8443 is free. Run setup again if necessary. |
 | HTTPS works, no report | Check printer IP, serial and LAN access code, then the printer’s network settings and VLAN rules. Use `./clawprint setup` to correct settings for the same printer. |
+| The computer sees the printer but Docker cannot | Check for a Docker subnet that overlaps the printer’s network, especially on hosts with many Compose projects. Check the route on the host and in Docker before changing printer settings. |
 | No camera | Check LAN video access and TCP 322. Close other live viewers, then run `./clawprint doctor --camera`. |
 | Can’t pair | Check Local Network permission in iPhone Settings, the Wi-Fi network and host firewall. Use a fresh code. Confirm you have Clawprint 0.2 or newer. |
 | Certificate expired or host IP changed | After confirming the host and updating setup if needed, run `./clawprint rotate`. This invalidates all phone pairings and invites. Pair each phone again. |
