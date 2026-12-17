@@ -9,6 +9,7 @@ struct UsageRequest: Codable, Equatable, Sendable {
     let job: String
     let plate: Int
     let slots: [String?]
+    var layers: Int?
 
     init?(_ p: PrinterSnapshot, start: Int) {
         guard start > 0, let task = p.taskID, let job = p.jobName, !job.isEmpty,
@@ -17,6 +18,7 @@ struct UsageRequest: Codable, Equatable, Sendable {
         self.task = task
         self.job = job
         self.plate = plate
+        self.layers = p.totalLayers.flatMap { $0 > 0 ? $0 : nil }
         self.slots = slots.map { slot in slot.map { Filament.key($0.ams,$0.tray) } }
     }
 }
@@ -44,6 +46,8 @@ struct LocalRun: Codable, Equatable, Sendable {
     var finished = false
     var doorClosed = false
     var pickedUp = false
+    var supply: SupplyCheck?
+    var wasOut: Bool?
 
     func matches(_ p: PrinterSnapshot) -> Bool {
         job == p.jobName && task == p.taskID
@@ -64,8 +68,19 @@ extension FilamentBook {
             if p.isPrinting && usage {
                 let request = UsageRequest(p,start:current.start)
                 if current.request == nil { current.request = request }
-                if let first = current.request, first != request { current.changed = true }
+                if var first = current.request, first != request {
+                    if first.layers == nil { first.layers = request?.layers }
+                    if first == request { current.request = first } else { current.changed = true }
+                }
+                if p.skippedObjects == true { current.changed = true }
             }
+            if p.isPrinting {
+                if current.wasOut == false && p.reportedRunout {
+                    runout(p,session:current,at:now)
+                }
+                current.wasOut = p.reportedRunout
+            }
+            if current.changed { current.supply = nil }
             if p.gcodeState == .finish {
                 if p.doorOpen == false { current.doorClosed = true }
                 if current.finished && current.doorClosed && p.doorOpen == true { current.pickedUp = true }
@@ -80,8 +95,19 @@ extension FilamentBook {
         }
         return FilamentSource(at:now, start:local?.start ?? 0, job:p.jobName ?? "",
             phase:p.gcodeState.raw.lowercased(), grams:allowed?.grams ?? [:], weightAt:allowed?.at ?? 0,
-            trays:Self.materials(p), trackingFree:true, dryingFree:controls, total:allowed?.total ?? 0,
+            trays:approvedMaterials(p), trackingFree:true, dryingFree:controls, total:allowed?.total ?? 0,
             pickedUp:local?.pickedUp)
+    }
+
+    func approvedMaterials(_ p: PrinterSnapshot) -> [String:FilamentSource.Material] {
+        var result = Self.materials(p)
+        for (key,roll) in ui.rolls {
+            guard let tray = p.bays[key], tray.tagged == false, roll.matches(tray),
+                  let preset = dryingApprovals?[roll.id], preset.type == roll.type, preset.color == roll.color,
+                  (45...85).contains(preset.temperature), (1...24).contains(preset.hours) else { continue }
+            result[key] = preset
+        }
+        return result
     }
 
     static func materials(_ p: PrinterSnapshot) -> [String:FilamentSource.Material] {

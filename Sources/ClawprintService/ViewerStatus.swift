@@ -8,6 +8,7 @@ struct ViewerStatus: Encodable {
     let online: Bool
     let lastReport: Int?
     let camera: Bool
+    let supply: SupplyCheck?
     let printer: Print?
 
     struct Print: Encodable {
@@ -55,7 +56,8 @@ struct ViewerStatus: Encodable {
         let last = await api.monitor.lastReportAt
         lastReport = last.map { Int($0.timeIntervalSince1970) }
         online = last.map { (-5..<120).contains(Date.now.timeIntervalSince($0)) } ?? false
-        guard online, let p = await api.monitor.snapshot else { printer = nil; return }
+        guard online, let p = await api.monitor.snapshot else { printer = nil; supply = nil; return }
+        supply = p.isPrinting ? await api.filament?.supply : nil
         let inventory = await api.filament?.view
         let pickedUp = p.gcodeState == .finish ? await api.filament?.collected(p) == true : false
         let idle = pickedUp || p.gcodeState == .idle

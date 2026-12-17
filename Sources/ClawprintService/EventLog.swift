@@ -5,6 +5,7 @@ import Foundation
 /// would have pushed. The app displays the same events in local mode.
 public actor EventLog {
     private let url: URL
+    private var tail: [PrinterEvent]?
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
@@ -27,6 +28,18 @@ public actor EventLog {
         defer { try? handle.close() }
         try handle.seekToEnd()
         try handle.write(contentsOf: line)
+        if var events = tail {
+            events.append(event)
+            tail = Array(events.suffix(32))
+        }
+    }
+
+    /// Keep HA polls bounded. Only an initial poll needs to read historical events.
+    func recent() throws -> [PrinterEvent] {
+        if let tail { return tail }
+        let events = Array(try all().suffix(32))
+        tail = events
+        return events
     }
 
     /// Every event; a line that doesn't decode is skipped, not fatal.

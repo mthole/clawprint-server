@@ -6,11 +6,19 @@ import Foundation
 public actor Viewers {
     public static let lifetime = 30 * 86400
     private let folder: URL
+    nonisolated let instanceID: String
 
     public init(directory: URL) throws {
         folder = directory.appendingPathComponent("viewers", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
+        let identity = folder.appendingPathComponent(".instance")
+        if !FileManager.default.fileExists(atPath:identity.path) {
+            try Data(UUID().uuidString.lowercased().utf8).write(to:identity,options:.atomic)
+        }
+        let id = try String(contentsOf:identity,encoding:.utf8)
+        guard UUID(uuidString:id) != nil else { throw InventoryConflict("Invalid server identity.") }
+        instanceID = id
     }
 
     private func validUntil(_ file: URL, at now: Date, limit: Int) -> Bool {
@@ -43,6 +51,23 @@ public actor Viewers {
         guard Pairing.valid(token) else { return }
         let file = folder.appendingPathComponent("web-" + Pairing.digest(token))
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+    }
+
+    func allowsHomeAssistant(_ authorization: String) -> Bool {
+        guard authorization.hasPrefix("Bearer ha."), authorization.utf8.count <= 107 else { return false }
+        let parts = authorization.dropFirst(10).split(separator:".",omittingEmptySubsequences:false)
+        guard parts.count == 2 else { return false }
+        let name = String(parts[0]), secret = String(parts[1])
+        guard (1...32).contains(name.utf8.count), name.first?.isLetter == true,
+              name.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }),
+              Pairing.valid(secret),
+              let saved = try? String(contentsOf:folder.appendingPathComponent("ha-" + name),encoding:.utf8)
+        else { return false }
+        return constantTimeEqual(saved,Pairing.digest(secret))
+    }
+
+    func allowsVideo(_ authorization: String) -> Bool {
+        allowsCamera(authorization) || allowsHomeAssistant(authorization)
     }
 
     func allowsCamera(_ authorization: String) -> Bool {

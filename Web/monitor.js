@@ -309,6 +309,28 @@ document.addEventListener('keydown',e=>{
 feed.ondblclick = e=>{if (!e.target.closest('button')) $('full').click();};
 
 let pollTimer, requestSequence=0;
+function supplyCheck(check) {
+  const row = $('supply');
+  row.hidden = !check;
+  row.replaceChildren();
+  if (!check) return;
+  row.dataset.result = check.status;
+  const title = document.createElement('strong');
+  title.textContent = {short:'Filament may run out', enough:'Enough filament', unknown:'Check remaining filament'}[check.status] || 'Filament check';
+  row.append(title);
+  const lines = check.bays.map(b => {
+    const used = Math.ceil(b.required);
+    if (b.available == null) return b.name+' needs '+used+' g · balance unknown';
+    const diff = Math.ceil(b.required-b.available);
+    return b.name+' · '+used+' g needed, ≈'+Math.round(b.available)+' g at start'+(diff>0?' ('+diff+' g short)':'');
+  });
+  for (const line of lines) {
+    const item = document.createElement('span');
+    item.textContent = line;
+    row.append(item);
+  }
+}
+
 function issue(id,message) {
   text(id,message);
   $(id).hidden = !message;
@@ -337,6 +359,7 @@ function locked(reason='') {
     text('notice','');
     for (const id of ['percent','stage','left','finish','layer','detail-unit','detail-label','detail-balance','detail-roll']) text(id,'');
   }
+  supplyCheck(null);
   issue('login-error',reason);
   $('connect').disabled=false;
   $('code').focus({preventScroll:true});
@@ -353,6 +376,7 @@ function refresh(data) {
   issue('notice',data.printer?.issue || '');
   renderJob(data.printer,data.lastReport);
   racks(data.printer?.units ?? []);
+  supplyCheck(data.online ? data.supply : null);
   text('updated',data.lastReport?'Last report '+time(new Date(data.lastReport*1000),true):'Waiting for printer');
   hasCamera = data.camera;
   if (!hasCamera) {

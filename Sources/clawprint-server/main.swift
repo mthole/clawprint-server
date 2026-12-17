@@ -93,7 +93,8 @@ let tlsDirectory = environment["CLAWPRINT_TLS"]
 let usage = environment["CLAWPRINT_USAGE"] == "1"
 let log = try EventLog(directory: config.dataDirectory)
 let monitor = Monitor()
-let filament = try FilamentStore(directory: config.dataDirectory, standalone: paired, controls: controls, usage: usage)
+let native = paired || environment["CLAWPRINT_NATIVE"] == "1"
+let filament = try FilamentStore(directory: config.dataDirectory, standalone: native, controls: controls, usage: usage)
 let store = try DeviceStore(directory: config.dataDirectory)
 let savedPlanner = await store.state.planner
 let pushes: PushCoordinator? = paired ? nil : try config.apns.map {
@@ -177,6 +178,7 @@ await withTaskGroup(of: Void.self) { group in
             if let p = await monitor.snapshot, let last = await monitor.lastReportAt, Date.now.timeIntervalSince(last) < 15 {
                 do {
                     let changes = try await filament.observe(p)
+                    if let alert = changes.alert { await monitor.reportShortage(alert) }
                     for unit in changes.confirmed { relay?.submit(.drying); await pushes?.dryerConfirmed(unit) }
                     for command in changes.commands where controls {
                         guard let current = await monitor.snapshot, let stamp = await monitor.lastReportAt,

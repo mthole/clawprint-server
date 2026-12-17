@@ -1,6 +1,6 @@
 services:
   fixture:
-    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.3.1}
+    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.4.0}
     pull_policy: never
     healthcheck: {disable: true}
     entrypoint: ["python3", "/fixture.py"]

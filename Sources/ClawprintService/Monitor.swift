@@ -42,6 +42,13 @@ public actor Monitor {
         emit(engine.tick(now: now))
     }
 
+    /// The ledger marks the estimate checked before submitting its one alert.
+    public func reportShortage(_ event: PrinterEvent) {
+        guard event.kind == .filamentShortage, let p = snapshot, p.isPrinting,
+              event.taskID == p.taskID, event.jobName == p.jobName else { return }
+        _ = emit([event])
+    }
+
     public func finish() { continuation.finish() }
 
     private func emit(_ events: [PrinterEvent]) -> [PrinterEvent] {

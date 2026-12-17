@@ -186,6 +186,8 @@ def viewer_command(args):
                 records["web-" + file.name[4:16]] = (file, "Browser until " + date.isoformat())
         for file in sorted(VIEW.glob("camera-*")):
             records[file.name] = (file, "Camera only")
+        for file in sorted(VIEW.glob("ha-*")):
+            records[file.name] = (file, "Home Assistant • read only")
         if args == ["viewers"]:
             if not records:
                 print("No browser or camera viewers yet.")
@@ -213,6 +215,24 @@ def viewer_command(args):
             print("Browser code", "-".join(code[i:i+4] for i in range(0, 12, 4)))
             print("Use once within five minutes. This browser can view the printer for 30 days.")
             return
+        if args[0] == "homeassistant" and len(args) in (2, 3):
+            name = args[1]
+            if not re.fullmatch("[a-z][a-z0-9-]{0,31}", name) or "ha-" + name in records:
+                stop("Choose a new viewer name with 1–32 lowercase letters, digits or hyphens. Start with a letter.")
+            doc = {"origin": url, "name": name, "key": secrets.token_hex(32)}
+            if len(args) == 3:
+                if args[2] != "--ca" or ENV.get("CLAWPRINT_PROXY") != "1":
+                    stop("A private CA is only needed with an HTTPS proxy.")
+                ca = sys.stdin.read(8193).strip()
+                if not ca.startswith("-----BEGIN CERTIFICATE-----") or len(ca) > 8192 or "PRIVATE" in ca:
+                    stop("Provide one public CA certificate.")
+                ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=ca)
+                doc["ca"] = ca
+            elif ENV.get("CLAWPRINT_PROXY") != "1":
+                doc["pin"] = pin()
+            put(VIEW / ("ha-" + name), digest(doc["key"]))
+            print("clawprint:ha1:" + base64.urlsafe_b64encode(json.dumps(doc).encode()).decode())
+            return
         if args[0] == "camera" and (len(args) == 2 or (len(args) == 3 and args[2] == "--password")):
             name = args[1]
             if not re.fullmatch("[a-z][a-z0-9-]{0,31}", name):
@@ -233,7 +253,7 @@ def viewer_command(args):
                 print("Check the server certificate SHA-256 fingerprint", pin())
             print("Save this password in the viewer now. Only its hash is retained here.")
             return
-        stop("Use web, camera NAME, viewers or viewers revoke ID.")
+        stop("Use web, camera NAME, homeassistant NAME, viewers or viewers revoke ID.")
 
 
 def diagnose(camera):
@@ -279,19 +299,27 @@ def main(args):
             certificate()
         if ENV.get("CLAWPRINT_PAIRING") == "1" and not ENV.get("CLAWPRINT_TLS"):
             stop("Pairing requires TLS. Use the release Compose configuration.")
-        if not CODE.is_file():
+        if not CODE.is_file() and not (ENV.get("CLAWPRINT_PROXY") == "1" and
+                                       "PRINTER_ACCESS_CODE_FILE" not in ENV and ENV.get("PRINTER_ACCESS_CODE")):
             stop("Run ./clawprint setup to configure LAN access.")
         if ENV.get("CLAWPRINT_USAGE") == "1":
             put(DATA / "request.json", "null")
-            subprocess.Popen([sys.executable, "/app/usage.py"])
+            worker = {k: v for k, v in ENV.items() if k in
+                      ("PRINTER_ACCESS_CODE", "PRINTER_ACCESS_CODE_FILE", "PRINTER_HOST", "CLAWPRINT_DATA", "PATH")}
+            subprocess.Popen([sys.executable, "/app/usage.py"], env=worker)
         os.execv("/app/clawprint-server", ["clawprint-server"])
+    elif cmd == "usage":
+        if ENV.get("CLAWPRINT_USAGE") != "1":
+            stop("Enable filament usage before supplying a slice.")
+        from usage import import_slice
+        import_slice(DATA, sys.stdin.buffer)
     elif cmd == "check-data":
         os.execv("/app/clawprint-server", ["clawprint-server", "check-data"])
     elif cmd == "health":
         get("/health")
     elif cmd == "pair":
         invite("--text" in args)
-    elif cmd in ("web", "camera", "viewers"):
+    elif cmd in ("web", "camera", "viewers", "homeassistant"):
         viewer_command(args)
     elif cmd == "devices":
         devices()
@@ -304,7 +332,7 @@ def main(args):
         if TLS.is_dir():
             os.rename(TLS, DATA / ("previous-tls-" + secrets.token_hex(6)))
         certificate()
-        for pattern in ("invite-*", "web-*", "camera-*"):
+        for pattern in ("invite-*", "web-*", "camera-*", "ha-*"):
             for path in VIEW.glob(pattern):
                 path.unlink(missing_ok=True)
         for pattern in ("device-*", "invite-*"):

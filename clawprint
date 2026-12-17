@@ -2,7 +2,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
-version=0.3.1
+version=0.4.0
 release="https://github.com/mthole/clawprint-server/releases/download/v$version"
 export CLAWPRINT_IMAGE_TAG="$version"
 image="clawprint-server:$version"
@@ -17,8 +17,10 @@ Clawprint for H2C on Linux
   ./clawprint pair                Show a one-time QR code
   ./clawprint pair --text         Pipe a five-minute pairing code to a clipboard
   ./clawprint web                 Pair one read-only browser
+  ./clawprint import-slice         Read a matching Studio estimate from stdin
   ./clawprint camera NAME         Add a camera-only client such as Home Assistant
-  ./clawprint viewers             List browser sessions and camera accounts
+  ./clawprint homeassistant NAME  Pair a read-only Home Assistant integration
+  ./clawprint viewers             List browser, camera and HA readers
   ./clawprint viewers revoke ID   Remove one viewer
   ./clawprint devices             List paired device IDs and dates (UTC)
   ./clawprint revoke ID           Disconnect one phone
@@ -164,10 +166,12 @@ case "$1" in
             '') operator pair;;
             *) usage; exit 2;;
         esac;;
-    web|camera|viewers)
+    import-slice) [ "$#" -eq 1 ] || fail "Pipe a Studio estimate on stdin."; operator usage;;
+    web|camera|viewers|homeassistant)
         case "$1" in
             web) [ "$#" -eq 1 ] || fail "Run ./clawprint web.";;
             camera) [ "$#" -eq 2 ] || fail "Specify a name, e.g. ./clawprint camera homeassistant.";;
+            homeassistant) [ "$#" -eq 2 ] || fail "Specify a name, e.g. ./clawprint homeassistant home.";;
             viewers) if [ "$#" -ne 1 ]; then
                 [ "$#" -eq 3 ] && [ "$2" = revoke ] || fail "Use ./clawprint viewers or ./clawprint viewers revoke ID."
             fi;;
@@ -203,7 +207,7 @@ case "$1" in
         mv .env.next .env
         start;;
     rotate)
-        confirm "This replaces the HTTPS identity, invalidates all codes and disconnects every phone, browser and camera viewer."
+        confirm "This replaces the HTTPS identity, invalidates all codes and disconnects every phone, browser, camera viewer and Home Assistant reader."
         compose down
         compose run --rm --no-deps -T server rotate
         start;;

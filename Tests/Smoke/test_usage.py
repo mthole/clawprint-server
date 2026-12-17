@@ -32,7 +32,7 @@ def archive(xml=XML, name=usage.META, duplicate=False):
 
 class FakeFTP:
     def size(self, file):
-        if file.endswith(".gcode.3mf"):
+        if file.startswith("/cache/") and file.endswith(".gcode.3mf"):
             return 1024
         raise ftplib.error_perm("550 not found")
 
@@ -64,6 +64,10 @@ class AccountingTests(unittest.TestCase):
     def test_exact_recent_filename_only(self):
         ftp = FakeFTP()
         self.assertEqual(usage.target(ftp, REQUEST)[0], "/cache/Planter.gcode.3mf")
+        with patch.object(ftp,"size",side_effect=lambda file: FakeFTP().size("/cache"+file)):
+            self.assertRaises(ValueError,usage.target,ftp,REQUEST)
+        with patch.object(ftp,"size",side_effect=lambda file: FakeFTP().size("/cache"+file) if not file.startswith("/cache/") else FakeFTP().size("/missing")):
+            self.assertEqual(usage.target(ftp,REQUEST)[0], "/Planter.gcode.3mf")
         for job in ("../folder", "cmd\r\nDELE", "a/b", "*", "bad\\path", "x"*201, "\x00", "  "):
             with self.assertRaises(ValueError):
                 usage.target(ftp, dict(REQUEST, job=job))

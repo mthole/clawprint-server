@@ -174,7 +174,7 @@ public struct ActivityPlanner: Codable, Sendable {
             guard active != nil else { return [] }
             let note = event.kind == .paused ? event.detail : event.title
             return send(PrintActivityAttributes.ContentState(s, now: now, note: note), priority: 10, now: now)
-        case .firstLayerDone, .offlineMidPrint:
+        case .firstLayerDone, .offlineMidPrint, .filamentShortage, .resumed:
             return []
         }
     }

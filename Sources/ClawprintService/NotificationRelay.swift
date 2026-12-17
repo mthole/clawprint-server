@@ -292,7 +292,8 @@ public actor NotificationRelay {
     await prune()
     guard !state.subscriptions.isEmpty else { return }
     let list = snapshot.map { state.planner.handle(event, snapshot: $0, now: now) } ?? []
-    var alert = RelayMessage(kind: event.kind.rawValue)
+    let isRunout = event.kind == .paused && event.code == "runout"
+    var alert = RelayMessage(kind: isRunout ? "filamentRunout" : event.kind.rawValue)
     alert.eventID = UUID(uuidString: event.id)
     if let eventID = alert.eventID { alert.id = eventID }
     guard !list.isEmpty else {

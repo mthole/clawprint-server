@@ -7,6 +7,8 @@ answer against the job still running and manages settlement and deduplication.
 """
 import datetime as dt
 import ftplib
+import fcntl
+import hashlib
 import io
 import json
 import math
@@ -88,8 +90,9 @@ def target(ftp, request):
     require(0 < len(job.encode()) <= 200 and job not in (".", "..") and job == job.strip())
     require(not re.search(r"[/\\\x00-\x1f\x7f*?\[\]]", job))
     candidates = []
-    for suffix in (".gcode.3mf", ".3mf"):
-        path = "/cache/" + job + suffix
+    for prefix, suffix in (("/cache/", ".gcode.3mf"), ("/cache/", ".3mf"),
+                           ("/", ".gcode.3mf"), ("/", ".3mf")):
+        path = prefix + job + suffix
         try:
             size = ftp.size(path)
         except ftplib.error_perm as error:
@@ -114,8 +117,7 @@ def fetch(request):
     context.verify_mode = ssl.CERT_NONE
     ftp = PrinterFTP(context=context, timeout=10)
     try:
-        ftp.open_printer(os.environ["PRINTER_HOST"],
-                         Path(os.environ["PRINTER_ACCESS_CODE_FILE"]).read_text().strip())
+        ftp.open_printer(os.environ["PRINTER_HOST"], credential())
         path, size, stamp = target(ftp, request)
         buffer = io.BytesIO()
         deadline = time.monotonic() + 90
@@ -131,13 +133,75 @@ def fetch(request):
         ftp.close()
 
 
+def credential():
+    key = os.environ.get("PRINTER_ACCESS_CODE_FILE")
+    return Path(key).read_text().strip() if key else os.environ["PRINTER_ACCESS_CODE"].strip()
+
+
+def match_receipt(receipts, request):
+    """An operator can supply only a provably matching Bambu Studio slice."""
+    require(isinstance(receipts, list) and 0 < len(receipts) <= 12)
+    digest = hashlib.sha256(request["job"].encode()).hexdigest()
+    matches = [r for r in receipts
+               if isinstance(r, dict) and r.get("jobHash") == digest
+               and r.get("plate") == request["plate"]
+               and isinstance(r.get("layers"), int) and r["layers"] > 0
+               and r["layers"] == request.get("layers")
+               and request["start"] - 1800 <= r["sliced"] <= request["start"] + 120]
+    require(len(matches) == 1)
+    receipt = matches[0]
+    total = float(receipt["total"])
+    require(0 < total <= 50000 and isinstance(receipt["filaments"], dict))
+    grams = {}
+    for key, value in receipt["filaments"].items():
+        require(re.fullmatch("[1-9][0-9]?", key))
+        index = int(key) - 1
+        used = float(value)
+        require(math.isfinite(used) and used >= 0)
+        if not used:
+            continue
+        require(index < len(request["slots"]))
+        bay = request["slots"][index]
+        require(isinstance(bay, str) and re.fullmatch(r"(?:[0-3]:[0-3]|(?:12[89]|13[0-5]):0)", bay))
+        grams[bay] = grams.get(bay, 0.0) + used
+    require(grams and abs(sum(grams.values()) - total) <= 0.1)
+    return {"request": request, "grams": grams, "total": total, "at": int(time.time())}
+
+
+def import_slice(root, stream):
+    try:
+        request = json.loads((root / "request.json").read_text())
+        require(request and request.get("layers"))
+        raw = stream.read(32769)
+        require(0 < len(raw) <= 32768)
+        result = match_receipt(json.loads(raw), request)
+        require(publish(root, result))
+    except (ValueError, OSError, TypeError, KeyError, OverflowError, RecursionError):
+        raise SystemExit("No unique matching active print or conflicting estimate. No balance changed.") from None
+    print(f"Verified this print's {result['total']:g} g across {len(result['grams'])} bay(s).")
+
+
+def publish(root, result):
+    # FTPS and a local slice may arrive together. Never replace a conflicting
+    # estimate or use the same receipt after a printer/job change.
+    with (root / ".usage.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if result["request"] != json.loads((root / "request.json").read_text()):
+            return False
+        output = root / "usage.json"
+        if output.is_file():
+            current = json.loads(output.read_text())
+            if current.get("request") == result["request"]:
+                require(current["grams"] == result["grams"] and current["total"] == result["total"])
+                return True
+        with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as file:
+            json.dump(result, file, allow_nan=False)
+        os.replace(file.name, output)
+        return True
+
+
 def process(root, request):
-    result = fetch(request)
-    if request != json.loads((root / "request.json").read_text()):
-        return
-    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as file:
-        json.dump(result, file, allow_nan=False)
-    os.replace(file.name, root / "usage.json")
+    publish(root, fetch(request))
 
 
 def run():

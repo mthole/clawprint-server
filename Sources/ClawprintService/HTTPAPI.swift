@@ -250,7 +250,17 @@ public struct HTTPAPI: Sendable {
 
         v1.get("events") { request, _ in
             let limit = request.uri.queryParameters.get("limit", as: Int.self) ?? 50
-            let events = (try? await api.eventLog.all()) ?? []
+            var events = (try? await api.eventLog.all()) ?? []
+            // Clients predating the two new enum cases reject the entire feed
+            // on a single unknown kind. Keep their existing alert history usable.
+            if request.uri.queryParameters.get("extended") != "1" {
+                events = events.compactMap { item in
+                    var e = item
+                    if e.kind == .resumed { return nil }
+                    if e.kind == .filamentShortage { e.kind = .hmsWarning }
+                    return e
+                }
+            }
             return try json(Array(events.suffix(max(1, min(limit, 500))).reversed()))
         }
 

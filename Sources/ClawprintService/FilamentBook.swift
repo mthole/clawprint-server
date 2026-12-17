@@ -34,6 +34,9 @@ struct FilamentBook: Codable, Equatable, Sendable {
     var run: Run?
     var local: LocalRun?
     var cycles: [String: Cycle] = [:]
+    // Only explicitly approved legacy rolls can supply a missing RFID preset.
+    // Approval is keyed by roll UUID and expires on a material or colour change.
+    var dryingApprovals: [String: FilamentSource.Material]?
     var lastSample: Int?
     var now = 0
 

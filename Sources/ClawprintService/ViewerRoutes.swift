@@ -80,10 +80,20 @@ extension HTTPAPI {
             }
             return try await api.video(context.parameters.getCatchAll().joined(separator: "/"), query: request.uri.query)
         }
+        router.get("ha/status") { request, _ in
+            guard api.isViewerTransport(request) else { return Response(status:.forbidden) }
+            guard await viewers.allowsHomeAssistant(request.headers[.authorization] ?? "") else {
+                return Response(status:.unauthorized, headers:[.cacheControl:"no-store"])
+            }
+            let status = try await HomeStatus(api,instance:viewers.instanceID)
+            let data = try JSONEncoder().encode(status)
+            return Response(status:.ok,headers:[.contentType:"application/json",.cacheControl:"no-store"],
+                            body:.init(byteBuffer:ByteBuffer(bytes:data)))
+        }
         router.get("live/**") { request, context in
             guard api.isViewerTransport(request) else { return Response(status: .forbidden) }
             let credential = request.headers[.authorization] ?? ""
-            guard await viewers.allowsCamera(credential) else {
+            guard await viewers.allowsVideo(credential) else {
                 return Response(status: .unauthorized, headers: [.wwwAuthenticate: "Basic realm=\"Clawprint camera\"",
                                                                  .cacheControl: "no-store"])
             }
@@ -97,7 +107,7 @@ extension HTTPAPI {
                                 body: .init { writer in
                     var part = first
                     while !Task.isCancelled {
-                        guard await viewers.allowsCamera(credential) else { break }
+                        guard await viewers.allowsVideo(credential) else { break }
                         try await writer.write(ByteBuffer(bytes: part.bytes))
                         guard let next = try? await live.next(id, after: part.number) else { break }
                         part = next

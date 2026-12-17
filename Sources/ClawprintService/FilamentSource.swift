@@ -3,7 +3,7 @@ import Foundation
 
 /// Timestamped input from native printer reports or an existing local bridge.
 struct FilamentSource: Codable, Sendable {
-    struct Material: Codable, Sendable {
+    struct Material: Codable, Sendable, Equatable {
         var type: String
         var color: String
         var temperature: Int

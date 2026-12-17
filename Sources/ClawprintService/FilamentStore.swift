@@ -177,6 +177,12 @@ public actor FilamentStore {
         }
     }
 
+    var supply: SupplyCheck? {
+        guard let current = book.local, !current.finished, !current.changed,
+              book.run?.uncertain.isEmpty == true else { return nil }
+        return current.supply
+    }
+
     public var view: Filament {
         var v = book.ui
         v.history = v.history.enumerated().compactMap { $0.offset < 40 || $0.element.review ? $0.element : nil }
@@ -213,15 +219,15 @@ public actor FilamentStore {
         try commit(next)
     }
 
-    public func observe(_ p: PrinterSnapshot, at date: Date = .now) throws -> (commands: [PrinterCommand], confirmed: [String]) {
+    public func observe(_ p: PrinterSnapshot, at date: Date = .now) throws -> (commands: [PrinterCommand], confirmed: [String], alert: PrinterEvent?) {
         let now = Int(date.timeIntervalSince1970)
         var next = book
         let source: FilamentSource?
         if standalone {
             let dir = file.deletingLastPathComponent()
             let result = usage ? try? JSONDecoder().decode(UsageResult.self,from:Data(contentsOf:dir.appendingPathComponent("usage.json"))) : nil
-            source = next.standalone(p,now:now,controls:controls,usage:usage && next.ui.deduct,result:result)
-            let query = next.local.flatMap { $0.changed || $0.finished || !next.ui.deduct ? nil : $0.request }
+            source = next.standalone(p,now:now,controls:controls,usage:usage,result:result)
+            let query = next.local.flatMap { $0.changed || $0.finished ? nil : $0.request }
             if usage && query != lastRequest {
                 try JSONEncoder().encode(query).write(to:dir.appendingPathComponent("request.json"),options:.atomic)
                 lastRequest = query
@@ -233,6 +239,7 @@ public actor FilamentStore {
         next.lastSample = sample
         let confirmed = p.ams.filter { $0.drying != nil && book.cycles[String($0.id)]?.pending != nil }.map(\.displayName)
         let commands = next.observe(p,source,now)
+        let alert = standalone ? next.checkSupply(p,source) : nil
         // Avoid a write on every poll solely for the clock.
         next.now = book.now
         next.lastSample = nil
@@ -246,7 +253,7 @@ public actor FilamentStore {
                 lastMirror = now
             }
         }
-        return (commands, confirmed)
+        return (commands, confirmed, alert)
     }
 
     public func canStart(_ command: PrinterCommand, snapshot p: PrinterSnapshot) -> Bool {
@@ -269,7 +276,7 @@ public actor FilamentStore {
               source.isFresh(Int(Date.now.timeIntervalSince1970)), source.dryingFree, let plan = source.plan(u) else { return false }
         if standalone {
             var check = source
-            check.trays = FilamentBook.materials(p)
+            check.trays = book.approvedMaterials(p)
             guard let current = check.plan(u), current.temperature == t, current.hours == h else { return false }
         }
         return plan.temperature == t && plan.hours == h
