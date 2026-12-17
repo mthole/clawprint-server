@@ -9,7 +9,7 @@ This beta connects one Bambu Lab H2C to Clawprint on your iPhone. The server sta
 - Use a Mac running Docker Desktop or an Intel, AMD or ARM64 Linux host with Docker Engine and Docker Compose v2.20 or later. Keep the host awake.
 - Use a trusted home network. The phone must reach the host on TCP 8443. The host must reach the printer on TCP 8883 and 322. Never forward these ports from the internet.
 - Have your H2C’s local IP address, serial number and LAN access code handy. Reserve the host and printer IPs in your router if you can.
-- This beta targets an H2C already configured for LAN Only and Developer Mode. [Bambu Lab explains the security implications of this mode](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15). If this changes how you use your printer, stop here and decide whether local access suits you.
+- **Monitor first.** Try the existing printer mode with Developer Mode off. LAN Only should suffice for reports. For video, check **Settings → LAN Only → LAN Only Liveview**. [Some H2C firmware](https://bambubar.app/printers/h2c) also permits both while cloud-connected, so you can try this before giving up Bambu Handy. Enabling LAN Only disconnects Handy.
 - For the phone, use the **Clawprint 0.2 beta (build 3 or later)** through TestFlight on iOS 27 or later. You can finish the server check before the invitation arrives.
 
 ## Install
@@ -28,7 +28,7 @@ Give the printer up to a minute to report, then check the connection.
 ./clawprint doctor --camera
 ```
 
-The check should confirm HTTPS, show how many AMS units reported, and receive a JPEG. One AMS and one AMS HT count as **two** units. The check discards the image. If it fails, see Troubleshooting below.
+The check should confirm HTTPS, show how many AMS units reported, and receive a JPEG. One AMS and one AMS HT count as **two** units. The check discards the image. To check reports without the camera, run `./clawprint doctor`. If only the video check fails, you can still pair and use status and alerts.
 
 ## Pair
 
@@ -68,6 +68,8 @@ The relay receives event types, timing, progress, random event identifiers and n
 Run `./clawprint devices` to list device IDs and pairing dates in UTC. Generate a separate code for each phone. Use `./clawprint revoke DEVICE_ID` with the 12-character ID to remove one phone. To replace the server certificate and unpair **all** phones, run `./clawprint rotate` and confirm the prompt.
 
 ## Options after the test
+
+For pause, stop and AMS control, the H2C normally needs **LAN Only → Developer Mode** in addition to the Clawprint controls setting. This relaxes [Bambu’s authorization checks](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) for local software. Use only on a trusted network. Optional file access can also depend on firmware permissions. Manual spool balances, history and notifications only need reports.
 
 - `./clawprint controls on` allows **every paired phone** to send supported printer commands. Review `./clawprint devices` first. To block them, run `./clawprint controls off`.
 - Automatic drying starts disabled. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
@@ -129,7 +131,7 @@ After confirming the host and updating setup if needed, run `./clawprint rotate`
 <details>
 <summary>Missing or unavailable controls</summary>
 
-The printer stays read-only until controls are enabled. The app also waits for fresh status.
+Check [the printer and server settings](#options-after-the-test). Enabling the app’s controls cannot grant permissions that printer firmware withholds. The app also waits for fresh status.
 
 </details>
 

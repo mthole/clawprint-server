@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 608 240" role="img" aria-labelledby="title desc">
+  <title id="title">How Clawprint connects to your H2C</title>
+  <desc id="desc">At home, the Mac or Linux server reads H2C status, AMS data and video. The iPhone connects to it over Wi-Fi. An optional second path sends print events through the Clawprint relay and Apple to the same phone.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-anchor: middle; font-size: 22px; font-weight: 600; fill: #192e41 }
+    .link { stroke: #156b76; stroke-width: 3; fill: none }
+    .push { stroke: #a8401f; fill: none; stroke-width: 3 }
+    .network { font-size: 21px; fill: #156b76 }
+    .remote { fill: #97391c; font-size: 21px }
+    .outline { stroke: #192e41; stroke-width: 3; fill: #fff }
+  </style>
+  <rect width="608" height="240" rx="15" fill="#f1f6f8"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- H2C and four AMS bays -->
+    <g transform="translate(52 18)">
+      <path d="M8 24V13Q8 3 19 3H59Q70 3 70 13V24" class="outline"/>
+      <path d="M21 13v9" stroke="#da6037" stroke-width="9"/>
+      <path d="M33 13v9" stroke="#9c415e" stroke-width="9"/>
+      <path d="M45 13v9" stroke="#348aad" stroke-width="9"/>
+      <path d="M57 13v9" stroke="#299579" stroke-width="9"/>
+      <rect y="25" width="78" height="62" rx="5" fill="#233b50"/>
+      <rect x="8" y="34" width="62" height="45" rx="2" fill="#d4e8ec"/>
+      <path d="M13 44h52M17 71h44" stroke="#254456" stroke-width="3"/>
+      <path d="M33 39h14v11l-7 5-7-5z" fill="#254456"/>
+      <path d="M27 69v-9l13-3 12 3v9" fill="#198675"/>
+      <path d="M61 30h8" stroke="#6ad6bc" stroke-width="3"/>
+    </g>
+    <!-- The two solid arrows are the local path -->
+    <path d="M146 69H239m-9-9 9 9-9 9" class="link"/>
+    <text x="192" y="54" class="network">LAN</text>
+    <g transform="translate(259 31)">
+      <rect x="0" y="0" width="90" height="60" rx="6" class="outline"/>
+      <rect x="7" y="7" width="76" height="46" rx="2" fill="#d4e8ec"/>
+      <path d="M37 61v10m16-10v10m-28 0h40" class="outline"/>
+      <path d="M18 32h11l6-12 10 22 7-16 5 6h15" class="link"/>
+    </g>
+    <path d="M365 69h113m-9-9 9 9-9 9" class="link"/>
+    <text x="421" y="54" class="network">Wi-Fi</text>
+    <g transform="translate(495 17)">
+      <rect width="48" height="90" rx="10" class="outline"/>
+      <path d="M17 7h14m-13 76h12" class="outline"/>
+      <circle cx="24" cy="43" r="15" stroke="#dae8eb" stroke-width="6" fill="none"/>
+      <path d="M24 28a15 15 0 1 1-15 15" stroke="#188577" stroke-width="6" fill="none"/>
+      <path d="M14 68h20" stroke="#92b3bf" stroke-width="4"/>
+    </g>
+    <text x="91" y="136">H2C + AMS</text>
+    <text x="304" y="136">Clawprint Server</text>
+    <text x="519" y="136">iPhone</text>
+    <!-- The dashed path is opt-in delivery. There is no public route to the printer. -->
+    <rect x="14" y="165" width="580" height="61" rx="11" fill="#ffeadf"/>
+    <path d="M304 147v24m56 25h103m56-19v-28" stroke-dasharray="5 6" class="push"/>
+    <path d="M296 165l8 8 8-8M455 188l8 8-8 8M511 157l8-9 8 9" class="push"/>
+    <path d="M37 205h25c-4-5-4-7-4-15a9 9 0 0 0-18 0c0 8 0 10-3 15m9 5q3 4 6 0" class="push"/>
+    <text x="145" y="203" class="remote">Optional alerts</text>
+    <path d="M230 180v31" stroke="#e9b19f" stroke-width="2"/>
+    <text x="304" y="203" class="remote">Relay</text>
+    <text x="519" y="203" class="remote">Apple</text>
+  </g>
+</svg>

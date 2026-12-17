@@ -1,17 +1,38 @@
 # Clawprint for Bambu Lab H2C
 
-Watch a print and check how much filament is left on each AMS spool from your iPhone. The Clawprint server runs on a Mac or Linux computer at home. **You don’t need Home Assistant.**
+**Keep your H2C in LAN Only mode and still know when your print is done.** Clawprint puts the camera, print progress and AMS on your iPhone. If you opt into alerts, you can leave the house and still get a heads-up when the printer needs you.
+
+- **Check the first layer** from the couch. Tap the live camera and pinch to see whether the corners are lifting.
+- **See what’s on each spool** before you start the next job. Check AMS humidity, tap a roll for details or enter a balance for filament without a tag.
+- **Follow a long print on the Lock Screen.** A Live Activity shows progress and the estimated finish. Get an alert when the print pauses, fails or finishes.
 
 **[Download ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip)** · [Mac](#mac) · [Linux](#linux) · [Notifications](#notifications) · [Upgrade](#upgrade) · [Help](#troubleshooting)
+
+## How it works
+
+One Mac or Linux computer runs Clawprint Server in Docker. It stays connected to the printer while your phone sleeps, keeps a local print history and streams video when you open the camera.
+
+![The H2C and AMS send status and video to Clawprint Server at home. The iPhone connects over home Wi-Fi. An optional Clawprint relay sends alerts and Live Activities through Apple.](docs/how-it-works.svg)
+
+Your iPhone connects directly over home Wi-Fi for video, history and controls. If you turn on notifications, the [Clawprint relay](SECURITY.md#optional-notifications) sends alerts and Live Activities through Apple, even away from home. Video, filenames and printer credentials stay on your network.
+
+**No Home Assistant, port forwarding or Apple developer account required.**
 
 > [!NOTE]
 > **The server is public. The iPhone app is invite-only.** You can install the server and test the camera now. To pair a phone, you’ll need an invitation to Clawprint 0.2 (build 3 or later) in [TestFlight](https://testflight.apple.com/) and an iPhone running iOS 27 or later.
 
 ## Before you start
 
-- **Choose a computer that can stay awake.** Keep it, the printer and your iPhone on the same trusted home network. Setup needs internet access for downloads. Print alerts away from home are optional.
-- **Check the printer settings.** This beta uses [LAN Only](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode), LAN live view and [Developer Mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode). On the H2C display, look under **Settings → LAN Only**. If you’re switching from cloud mode, read Bambu’s warnings first. **Bambu Handy is unavailable in LAN Only mode.** Developer Mode allows local software to control the printer. Keep the printer and server off the public internet.
+- **Choose a computer that can stay awake.** Keep it, the printer and your iPhone on the same trusted home network for setup. Downloads and optional alerts need internet access.
 - **Find the printer’s IPv4 address, serial number and LAN access code.** Look on the printer display. Your router’s connected devices list can also show the addresses of the printer and computer. Keep the code private.
+
+### Do I need Developer Mode?
+
+**Leave it off for monitoring.** On the H2C, enable **Settings → LAN Only → LAN Only Liveview** for video if available. [Check the connection](#3-check-the-connection) after setup to see what your firmware supports.
+
+- **Already in LAN Only?** That should be enough for print and AMS status, plus alerts. The camera uses the separate Liveview setting.
+- **Using Bambu Handy?** Try monitoring with Handy still connected. Some [H2C firmware](https://bambubar.app/printers/h2c) allows local reports and video in cloud mode. Switching to [LAN Only](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode) disconnects Handy.
+- **Want to pause prints or control drying?** Plan on LAN Only plus [Developer Mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode). It gives local software broader control of the printer. Read [Bambu’s security guidance](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) and [enable controls separately in Clawprint](QUICKSTART.md#options-after-the-test).
 
 ## 1. Get the installer
 
@@ -62,7 +83,7 @@ Wait for setup to finish. Give the printer up to a minute to report, then run th
 ./clawprint doctor --camera
 ```
 
-The check confirms that a camera frame arrived, then discards it. With **one four-slot AMS and one AMS HT**, a successful check looks like this.
+This checks printer reports, retrieves one camera frame and discards it. For status only, run `./clawprint doctor` without `--camera`. With **one four-slot AMS and one AMS HT**, a successful check looks like this.
 
 > HTTPS service OK • certificate pinned<br>
 > Printer commands disabled<br>
@@ -149,7 +170,7 @@ Check the two IPs, printer serial, LAN access code and printer settings. Run `./
 <details>
 <summary>Reports work but the camera doesn’t</summary>
 
-Check LAN live view on the printer. Close other live viewers, then retry `./clawprint doctor --camera`.
+Run `./clawprint doctor` to check reports alone. If those pass, check **LAN Only Liveview** on the H2C, close other camera viewers and retry `./clawprint doctor --camera`. You can pair and use status and alerts while you troubleshoot video.
 
 </details>
 
@@ -171,8 +192,6 @@ Run these commands from the installer folder. Keep the folder and its hidden `.e
 Pairings and inventory live in Docker volumes. **Deleting the volumes erases that data.**
 
 ## More features
-
-You can view job history, check AMS temperature and humidity, and edit local balances for spools that don’t report an amount.
 
 - [Manage devices, opt into controls or troubleshoot the network](QUICKSTART.md)
 - [Review security and data storage](SECURITY.md)
