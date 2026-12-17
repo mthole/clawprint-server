@@ -64,17 +64,68 @@ Changing server options restarts the relay briefly. Do this between jobs. These 
 
 ## Troubleshooting
 
-| Symptom | Next step |
-| --- | --- |
-| Docker unavailable | Start Docker and run `docker info` and `docker compose version` on the same machine. |
-| Cannot bind the host address | Choose the Docker host’s private IPv4 address. Check that port 8443 is free. Run setup again if necessary. |
-| HTTPS works, no report | Check printer IP, serial and LAN access code, then the printer’s network settings and VLAN rules. Use `./clawprint setup` to correct settings for the same printer. |
-| The computer sees the printer but Docker cannot | Check for a Docker subnet that overlaps the printer’s network, especially on hosts with many Compose projects. Check the route on the host and in Docker before changing printer settings. |
-| No camera | Check LAN video access and TCP 322. Close other live viewers, then run `./clawprint doctor --camera`. |
-| Can’t pair | Check Local Network permission in iPhone Settings, the Wi-Fi network and host firewall. Use a fresh code. Confirm you have Clawprint 0.2 or newer. |
-| Certificate expired or host IP changed | After confirming the host and updating setup if needed, run `./clawprint rotate`. This invalidates all phone pairings and invites. Pair each phone again. |
-| Missing or unavailable controls | The printer stays read-only until controls are enabled. The app also waits for fresh status. |
-| A phone is lost | Run `./clawprint devices` and then `./clawprint revoke DEVICE_ID`. If unsure which phone, rotate the certificate and pair the remaining phones again. |
+<details>
+<summary>Docker unavailable</summary>
+
+Start Docker and run `docker info` and `docker compose version` on the same machine.
+
+</details>
+
+<details>
+<summary>Cannot bind the host address</summary>
+
+Choose the Docker host’s private IPv4 address. Check that port 8443 is free. Run setup again if necessary.
+
+</details>
+
+<details>
+<summary>HTTPS works, no report</summary>
+
+Check printer IP, serial and LAN access code, then the printer’s network settings and VLAN rules. Use `./clawprint setup` to correct settings for the same printer.
+
+</details>
+
+<details>
+<summary>The computer sees the printer but Docker cannot</summary>
+
+Check for a Docker subnet that overlaps the printer’s network, especially on hosts with many Compose projects. Check the route on the host and in Docker before changing printer settings.
+
+</details>
+
+<details>
+<summary>No camera</summary>
+
+Check LAN video access and TCP 322. Close other live viewers, then run `./clawprint doctor --camera`.
+
+</details>
+
+<details>
+<summary>Can’t pair</summary>
+
+Check Local Network permission in iPhone Settings, the Wi-Fi network and host firewall. Use a fresh code. Confirm you have Clawprint 0.2 or newer.
+
+</details>
+
+<details>
+<summary>Certificate expired or host IP changed</summary>
+
+After confirming the host and updating setup if needed, run `./clawprint rotate`. This invalidates all phone pairings and invites. Pair each phone again.
+
+</details>
+
+<details>
+<summary>Missing or unavailable controls</summary>
+
+The printer stays read-only until controls are enabled. The app also waits for fresh status.
+
+</details>
+
+<details>
+<summary>A phone is lost</summary>
+
+Run `./clawprint devices` and then `./clawprint revoke DEVICE_ID`. If unsure which phone, rotate the certificate and pair the remaining phones again.
+
+</details>
 
 Keep the extracted folder and its hidden `.env` on the Docker host. Avoid sharing it. The printer code, local identity, inventory and pairing records persist in the Docker volumes. `./clawprint stop` keeps them. **Deleting the volumes loses that data.**
 

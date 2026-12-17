@@ -2,7 +2,7 @@
 
 Watch a print and check how much filament is left on each AMS spool from your iPhone. The Clawprint server runs on a Mac or Linux computer at home. **You don’t need Home Assistant.**
 
-**[Download the installer](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip)** · [Mac setup](#mac) · [Linux setup](#linux) · [Troubleshooting](#troubleshooting)
+**[Download ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip)** · [Mac](#mac) · [Linux](#linux) · [Help](#troubleshooting)
 
 > [!NOTE]
 > **The server is public. The iPhone app is invite-only.** You can install the server and test the camera now. To pair a phone, you’ll need an invitation to Clawprint 0.2 (build 2 or later) in [TestFlight](https://testflight.apple.com/) and an iPhone running iOS 27 or later.
@@ -15,7 +15,7 @@ Watch a print and check how much filament is left on each AMS spool from your iP
 
 ## 1. Get the installer
 
-Follow the steps for **one** computer. You won’t need to clone the repository, build the server or choose a processor type.
+Follow the steps for **one** computer. The installer picks the right server image for your computer.
 
 ### Mac
 
@@ -26,7 +26,9 @@ Follow the steps for **one** computer. You won’t need to clone the repository,
 
 ### Linux
 
-On your home server, install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). Open a terminal on that server or connect over SSH. Make sure the account can run `docker info` and `docker compose version`. For a first install, run these commands in a directory you’ll keep.
+1. On your home server, install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). You’ll also need `curl` and `tar`.
+2. Open a terminal on that server or connect over SSH. Check that `docker info` and `docker compose version` work.
+3. In a directory you’ll keep, run the commands below. Use the copy button to get the full download link.
 
 ```sh
 curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.tar.gz -o clawprint-0.1.0.tar.gz
@@ -52,7 +54,7 @@ In the same terminal, run this command. On the first run, the installer download
 
 Setup verifies the download and starts the server and camera relay. **Printer controls, automatic drying and usage deductions are off by default.** You can test everything below without starting a print.
 
-## 3. Check the printer and camera
+## 3. Check the connection
 
 Wait for setup to finish. Give the printer up to a minute to report, then run this in the same folder.
 
@@ -60,14 +62,12 @@ Wait for setup to finish. Give the printer up to a minute to report, then run th
 ./clawprint doctor --camera
 ```
 
-With **one four-slot AMS and one AMS HT**, expect two units. Your count will depend on the hardware connected to the printer.
+The check confirms that a camera frame arrived, then discards it. With **one four-slot AMS and one AMS HT**, a successful check looks like this.
 
-```text
-HTTPS service OK • certificate pinned
-Printer commands disabled
-Receiving reports • 2 AMS unit(s)
-JPEG received • no image saved
-```
+> HTTPS service OK • certificate pinned<br>
+> Printer commands disabled<br>
+> Receiving reports • 2 AMS unit(s)<br>
+> JPEG received • no image saved
 
 **Waiting for an iPhone invite?** You’re done for now. Leave Docker running. You can close Terminal and return to the same folder when you have the app.
 
@@ -87,18 +87,59 @@ Each QR code is **single-use and expires in five minutes**. Run the command agai
 
 ## Troubleshooting
 
-| What happened | What to try |
-| --- | --- |
-| Terminal can’t find `./clawprint` | Run `ls` in Terminal. You should see `clawprint` and `compose.yaml`. If you downloaded the source by mistake, use the [installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip). |
-| Docker won’t start | Check that `docker info` and `docker compose version` work on the computer running the server. |
-| Setup reports an unbound variable on Mac | Download the current installer again. Revision 2 fixes this first-download issue. |
-| No recent printer status | Check the two IPs, printer serial, LAN access code and printer settings. Run `./clawprint setup` again to correct the same printer’s settings. |
-| Reports work but the camera doesn’t | Check LAN live view on the printer. Close other live viewers, then retry `./clawprint doctor --camera`. |
-| The iPhone won’t connect | Check Wi-Fi and Local Network permission. Avoid guest Wi-Fi. Allow TCP 8443 from the phone to the computer and generate a fresh QR code. |
+<details>
+<summary>Terminal can’t find the installer</summary>
 
-Keep the installer folder and its hidden `.env` file. Run `./clawprint status` to see the containers, `./clawprint stop` to stop them and `./clawprint start` to resume. Pairings and inventory live in Docker volumes. **Deleting the volumes erases that data.**
+Run `ls` in Terminal. You should see `clawprint` and `compose.yaml`. If you downloaded the source by mistake, use the [installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip).
 
-## After setup
+</details>
+
+<details>
+<summary>Docker isn’t available</summary>
+
+Open Docker Desktop on the Mac or start Docker Engine on Linux. Check that `docker info` and `docker compose version` work on the computer running the server.
+
+</details>
+
+<details>
+<summary>Mac setup reports an unbound variable</summary>
+
+Download the [current installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip) again. Revision 2 fixes this first-download issue.
+
+</details>
+
+<details>
+<summary>No recent printer status</summary>
+
+Check the two IPs, printer serial, LAN access code and printer settings. Run `./clawprint setup` again to correct the same printer’s settings.
+
+</details>
+
+<details>
+<summary>Reports work but the camera doesn’t</summary>
+
+Check LAN live view on the printer. Close other live viewers, then retry `./clawprint doctor --camera`.
+
+</details>
+
+<details>
+<summary>The iPhone won’t connect</summary>
+
+Check Wi-Fi and Local Network permission. Avoid guest Wi-Fi. Allow TCP 8443 from the phone to the computer and generate a fresh QR code.
+
+</details>
+
+## Stop and restart
+
+Run these commands from the installer folder. Keep the folder and its hidden `.env` file.
+
+- `./clawprint status` shows the server and camera relay.
+- `./clawprint stop` stops both services.
+- `./clawprint start` brings them back with the same settings.
+
+Pairings and inventory live in Docker volumes. **Deleting the volumes erases that data.**
+
+## More features
 
 You can view job history, check AMS temperature and humidity, and edit local balances for spools that don’t report an amount. Push notifications and Live Activities are unavailable in this local beta.
 
