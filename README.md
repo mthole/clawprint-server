@@ -126,10 +126,14 @@ Keep your existing printer sensors, humidity graphs and automations. To show the
 ```
 
 1. In **Settings → Devices & services → Add integration**, choose [Generic Camera](https://www.home-assistant.io/integrations/generic/).
-2. Copy the **Stream source**, **Still image URL**, **Username** and **Password** from the terminal into the separate fields. Use **Basic** authentication over HTTPS. The password appears once. Keep it out of dashboard YAML.
-3. Check the preview before selecting the new camera entity in your dashboard’s picture card. Keep the original entity available while you verify playback. Close old direct camera views so they stop using printer connections.
+2. Enter **Stream source**, **Username** and **Password** in their separate fields. Choose **Basic** authentication over HTTPS. The password appears once. Keep it out of dashboard YAML.
+3. Leave **Still image URL** blank for the first test. Home Assistant can make snapshots from the stream. The first image after the camera goes idle can take several seconds.
+4. Check the preview, then select the new camera on the dashboard’s picture card and set **Camera view** to **Live**. Keep the original camera available while you verify playback.
+5. If your notifications include photos, point those images at the new camera too. Close old direct camera views so they stop using printer connections.
 
-Use a certificate Home Assistant trusts for still images. If your installation can’t validate the local certificate, [try the stream on its own](QUICKSTART.md#home-assistant). To disconnect this camera account, run `./clawprint viewers revoke camera-homeassistant`. It can’t read job data, edit inventory or control the printer.
+For faster snapshots, enter the **Still image URL** from the terminal if Home Assistant trusts the server certificate. [More camera options](QUICKSTART.md#home-assistant)
+
+This account can only read the camera. Remove its access with `./clawprint viewers revoke camera-homeassistant`.
 
 If you use automatic drying or filament deductions, let one system handle each task so both systems don’t act on the same report.
 
