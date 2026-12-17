@@ -130,7 +130,7 @@ public struct HTTPAPI: Sendable {
             if api.commandsEnabled { features.append("controls") }
             if api.pushesEnabled { features.append("push") }
             if api.usageEnabled { features.append("usage") }
-            if api.relay != nil && api.pairing != nil { features.append("notificationRelay") }
+            if api.relay != nil && api.pairing != nil { features.append(HostedRelay.feature) }
             // Existing reverse-proxy deployments have their own rack labels and
             // support the entire legacy feature set. Preserve that client contract.
             let legacy = api.pairing == nil && api.commandsEnabled && api.pushesEnabled && api.usageEnabled

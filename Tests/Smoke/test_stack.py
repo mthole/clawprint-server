@@ -98,7 +98,7 @@ def check_stack():
             break
         time.sleep(1)
     assert incoming["printerName"] == "Lab H2C"
-    assert sorted(incoming["serverFeatures"]) == ["camera", "inventory", "notificationRelay"]
+    assert sorted(incoming["serverFeatures"]) == ["camera", "inventory", "notificationRelay:clawprint-push.crashprone.com"]
     request(pin, "/v1/relay", 401)
     info = json.loads(request(pin, "/v1/relay", 200, device))
     assert not info["enabled"] and len(info["route"]) == 64 and "push" not in incoming["serverFeatures"]

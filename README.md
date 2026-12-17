@@ -1,12 +1,12 @@
 # Clawprint for Bambu Lab H2C
 
-**Keep your H2C in LAN Only mode and still know when your print is done.** Clawprint puts the camera, print progress and AMS on your iPhone. If you opt into alerts, you can leave the house and still get a heads-up when the printer needs you.
+**Keep your H2C in LAN Only mode and still know when your print is done.** Clawprint puts the camera, print progress and AMS on your iPhone. Turn on alerts to hear about a pause or a failed print even when you’re away.
 
 - **Check the first layer** from the couch. Tap the live camera and pinch to see whether the corners are lifting.
 - **See what’s on each spool** before you start the next job. Check AMS humidity, tap a roll for details or enter a balance for filament without a tag.
-- **Follow a long print on the Lock Screen.** A Live Activity shows progress and the estimated finish. Get an alert when the print pauses, fails or finishes.
+- **Follow a long print on the Lock Screen.** A Live Activity shows progress and the estimated finish. Get a notification when it’s time to pick up your print.
 
-**[Download ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip)** · [Mac](#mac) · [Linux](#linux) · [Notifications](#notifications) · [Upgrade](#upgrade) · [Help](#troubleshooting)
+**[Download ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.1/clawprint-0.2.1.zip)** · [Mac](#mac) · [Linux](#linux) · [Notifications](#notifications) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 ## How it works
 
@@ -19,7 +19,7 @@ Your iPhone connects directly over home Wi-Fi for video, history and controls. I
 **No Home Assistant, port forwarding or Apple developer account required.**
 
 > [!NOTE]
-> **The server is public. The iPhone app is invite-only.** You can install the server and test the camera now. To pair a phone, you’ll need an invitation to Clawprint 0.2 (build 3 or later) in [TestFlight](https://testflight.apple.com/) and an iPhone running iOS 27 or later.
+> **The server is public. The iPhone app is invite-only.** You can install the server and test the camera now. To pair a phone, you’ll need an invitation to Clawprint 0.2 (build 4 or later) in [TestFlight](https://testflight.apple.com/) and an iPhone running iOS 27 or later.
 
 ## Before you start
 
@@ -31,7 +31,7 @@ Your iPhone connects directly over home Wi-Fi for video, history and controls. I
 **Leave it off for monitoring.** On the H2C, enable **Settings → LAN Only → LAN Only Liveview** for video if available. [Check the connection](#3-check-the-connection) after setup to see what your firmware supports.
 
 - **Already in LAN Only?** That should be enough for print and AMS status, plus alerts. The camera uses the separate Liveview setting.
-- **Using Bambu Handy?** Try monitoring with Handy still connected. Some [H2C firmware](https://bambubar.app/printers/h2c) allows local reports and video in cloud mode. Switching to [LAN Only](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode) disconnects Handy.
+- **Using Bambu Handy?** Try monitoring with Handy still connected. Depending on firmware, [local reports and video can work in cloud mode](https://bambubar.app/printers/h2c). Switching to [LAN Only](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode) disconnects Handy.
 - **Want to pause prints or control drying?** Plan on LAN Only plus [Developer Mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode). It gives local software broader control of the printer. Read [Bambu’s security guidance](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) and [enable controls separately in Clawprint](QUICKSTART.md#options-after-the-test).
 
 ## 1. Get the installer
@@ -41,7 +41,7 @@ Follow the steps for **one** computer. The installer picks the right server imag
 ### Mac
 
 1. Install and open [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/). Wait for Docker to start.
-2. [Download the installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip). Double-click it if needed. Move the extracted `clawprint-0.2.0` folder somewhere you’ll keep it.
+2. [Download the installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.1/clawprint-0.2.1.zip). Double-click it if needed. Move the extracted `clawprint-0.2.1` folder somewhere you’ll keep it.
 3. Open **Terminal**. Type `cd` followed by a space, drag that folder into Terminal and press **Return**.
 4. Continue with [step 2](#2-start-the-server).
 
@@ -52,9 +52,9 @@ Follow the steps for **one** computer. The installer picks the right server imag
 3. In a directory you’ll keep, run the commands below. Use the copy button to get the full download link.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.tar.gz -o clawprint-0.2.0.tar.gz
-tar -xzf clawprint-0.2.0.tar.gz
-cd clawprint-0.2.0
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.2.1/clawprint-0.2.1.tar.gz -o clawprint-0.2.1.tar.gz
+tar -xzf clawprint-0.2.1.tar.gz
+cd clawprint-0.2.1
 ```
 
 ## 2. Start the server
@@ -95,7 +95,7 @@ This checks printer reports, retrieves one camera frame and discards it. For sta
 ## 4. Pair your iPhone
 
 1. Open your private invitation and install Clawprint through [TestFlight](https://apps.apple.com/app/testflight/id899247664).
-2. On the computer, maximize the terminal window so the entire QR code fits. From the `clawprint-0.2.0` folder, run the command below.
+2. On the computer, maximize the terminal window so the entire QR code fits. From the `clawprint-0.2.1` folder, run the command below.
 
    ```sh
    ./clawprint pair
@@ -108,7 +108,7 @@ Each QR code is **single-use and expires in five minutes**. Run the command agai
 
 ## Notifications
 
-On **server 0.2.0** and **TestFlight 0.2 build 3** or later, choose **Turn On** after pairing and allow notifications in iOS. You can also opt in later.
+On **server 0.2.1** and **TestFlight 0.2 build 4** or later, choose **Turn On** after pairing and allow notifications in iOS. You can also opt in later.
 
 1. On your home Wi-Fi, open **Clawprint → … → Settings → Print notifications**.
 2. Turn it on and tap **Send Test Notification**. Look for **Clawprint test** on your iPhone. This works with printer controls disabled and no print running.
@@ -118,31 +118,34 @@ Leave the computer awake and online. Alerts can reach you away from home. Viewin
 
 ## Upgrade
 
-Already paired with 0.1.0? Update Clawprint in TestFlight. On the **same Docker host**, extract the new installer alongside the old one. Between prints, back up the old folder and Docker volumes. From the parent folder, run these commands if the two folders still have their original names.
+For notifications, use **server 0.2.1 and iPhone build 4** or later. Earlier beta versions use a retired notification address or offer local monitoring only. Update Clawprint in TestFlight and extract the new installer next to the old folder on the **same computer**.
+
+Between prints, back up your old folder and Docker volumes. In the folder containing both installers, run the commands below. Change the first line to `old=clawprint-0.1.0` if that’s your current version.
 
 ```sh
-./clawprint-0.1.0/clawprint stop
-cp -p clawprint-0.1.0/.env clawprint-0.2.0/.env
-cd clawprint-0.2.0
-./clawprint start
+old=clawprint-0.2.0
+"$old/clawprint" stop &&
+cp -p "$old/.env" clawprint-0.2.1/.env &&
+cd clawprint-0.2.1 &&
+./clawprint start &&
 ./clawprint doctor --camera
 ```
 
-Keep the same Docker project and volumes. Skip setup and pairing. Your existing phones can now opt in from Settings. If you customized the old Compose file, review [the upgrade notes](ARCHITECTURE.md#persistence-and-updates) first.
+Keep the same Docker project and volumes. Skip setup and pairing. Open **Print notifications** on your iPhone and send a test after upgrading. If you customized the old Compose file, review [the upgrade notes](ARCHITECTURE.md#persistence-and-updates) first.
 
 ## Troubleshooting
 
 <details>
 <summary>Print notifications are missing</summary>
 
-Check the app and server versions above. Connect the iPhone to home Wi-Fi for setup. Allow notifications in iPhone Settings, check Focus and Notification Center, then retry the test after 30 seconds. Both devices need outbound HTTPS to `push.highstormlabs.com`. No router ports need to be opened. [More help](QUICKSTART.md#notifications)
+First [upgrade both sides](#upgrade) if the server predates 0.2.1 or the phone is on build 3 or earlier. Connect the iPhone to home Wi-Fi for setup. Allow notifications in iPhone Settings, check Focus and Notification Center, then retry the test after 30 seconds. Both devices need outbound HTTPS to `clawprint-push.crashprone.com`. No router ports need to be opened. [More help](QUICKSTART.md#notifications)
 
 </details>
 
 <details>
 <summary>Terminal can’t find the installer</summary>
 
-Run `ls` in Terminal. You should see `clawprint` and `compose.yaml`. If you downloaded the source by mistake, use the [installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip).
+Run `ls` in Terminal. You should see `clawprint` and `compose.yaml`. If you downloaded the source by mistake, use the [installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.1/clawprint-0.2.1.zip).
 
 </details>
 
@@ -156,7 +159,7 @@ Open Docker Desktop on the Mac or start Docker Engine on Linux. Check that `dock
 <details>
 <summary>Mac setup reports an unbound variable</summary>
 
-Download the [current installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip) again.
+Download the [current installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.1/clawprint-0.2.1.zip) again.
 
 </details>
 
@@ -206,7 +209,7 @@ This pilot targets one H2C per installation. The portable package has been teste
 ```sh
 git clone https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout v0.2.0
+git checkout v0.2.1
 ./clawprint build
 ./clawprint setup
 ```

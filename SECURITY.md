@@ -15,7 +15,7 @@
 
 ## Optional notifications
 
-Pairing alone does not enroll a phone. When you opt in, the app verifies this installation with Apple App Attest and registers its Apple notification tokens directly with the Clawprint relay at `push.highstormlabs.com`. Your server signs requests for the public key associated with that pairing. The public installer has no Apple signing key. No inbound internet service is required.
+Pairing alone does not enroll a phone. When you opt in, the app verifies this installation with Apple App Attest and registers its Apple notification tokens directly with the Clawprint relay at `clawprint-push.crashprone.com`. Your server signs requests for the public key associated with that pairing. The public installer has no Apple signing key. No inbound internet service is required.
 
 - The relay receives a per-pairing public key, proof of app authenticity, Apple routing tokens, random event and print identifiers, event type and time, and optional progress, layer count and estimated finish. It constructs the messages that Apple delivers. Apple and the HTTPS edge provider process network traffic, which can include IP addresses.
 - Printer names and serial numbers, job names, print files, LAN codes, pairing credentials, camera data and commands are excluded from this protocol. The alert text is generic. Consider hiding Lock Screen previews on a shared device.

@@ -159,7 +159,8 @@ private actor TestRelay: RelayTransport {
       try await client.execute(uri: "/v1/state", method: .get, headers: auth) { response in
         let s = try ClawprintAPI.decoder.decode(
           ClawprintAPI.Status.self, from: Data(response.body.readableBytesView))
-        #expect(s.serverFeatures?.contains("notificationRelay") == true)
+        #expect(s.serverFeatures?.contains("notificationRelay:clawprint-push.crashprone.com") == true)
+        #expect(s.serverFeatures?.contains("notificationRelay") == false)
         #expect(s.serverFeatures?.contains("push") == false)
       }
       try await client.execute(uri: "/v1/relay", method: .get, headers: auth) {

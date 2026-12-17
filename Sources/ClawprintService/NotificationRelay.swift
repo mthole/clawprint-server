@@ -52,13 +52,18 @@ protocol RelayTransport: Sendable {
 }
 
 struct HostedRelay: RelayTransport {
+  // The app matches this feature against its own fixed origin. A server on a
+  // different relay still supports local pairing without offering broken pushes.
+  static let host = "clawprint-push.crashprone.com"
+  static let feature = "notificationRelay:" + host
+
   private static let client = HTTPClient(
     eventLoopGroupProvider: .singleton,
     configuration: .init(
       redirectConfiguration: .disallow, timeout: .init(connect: .seconds(4), read: .seconds(14))))
 
   func post(_ envelope: RelayEnvelope) async throws -> RelayReceipt {
-    var request = HTTPClientRequest(url: "https://push.highstormlabs.com/v1/send")
+    var request = HTTPClientRequest(url: "https://" + Self.host + "/v1/send")
     request.method = .POST
     request.headers.add(name: "content-type", value: "application/json")
     request.headers.add(name: "user-agent", value: "Clawprint-Server/0.2")

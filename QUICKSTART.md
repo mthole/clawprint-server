@@ -10,7 +10,7 @@ This beta connects one Bambu Lab H2C to Clawprint on your iPhone. The server sta
 - Use a trusted home network. The phone must reach the host on TCP 8443. The host must reach the printer on TCP 8883 and 322. Never forward these ports from the internet.
 - Have your H2C’s local IP address, serial number and LAN access code handy. Reserve the host and printer IPs in your router if you can.
 - **Monitor first.** Try the existing printer mode with Developer Mode off. LAN Only should suffice for reports. For video, check **Settings → LAN Only → LAN Only Liveview**. [Some H2C firmware](https://bambubar.app/printers/h2c) also permits both while cloud-connected, so you can try this before giving up Bambu Handy. Enabling LAN Only disconnects Handy.
-- For the phone, use the **Clawprint 0.2 beta (build 3 or later)** through TestFlight on iOS 27 or later. You can finish the server check before the invitation arrives.
+- For the phone, use the **Clawprint 0.2 beta (build 4 or later)** through TestFlight on iOS 27 or later. You can finish the server check before the invitation arrives.
 
 ## Install
 
@@ -52,14 +52,14 @@ The default is read-only **for the printer**. Paired phones can still see the ca
 
 ## Notifications
 
-The server works locally with alerts off. For optional push alerts and Live Activities, use server **0.2.0** and Clawprint **0.2 build 3** or newer. Set this up separately for each iPhone.
+The server works locally with alerts off. For optional push alerts and Live Activities, use server **0.2.1** and Clawprint **0.2 build 4** or newer. [Upgrade both sides](https://github.com/mthole/clawprint-server/blob/main/README.md#upgrade) if you used the previous beta. Set this up separately for each iPhone.
 
 1. Connect to home Wi-Fi. Accept the offer after scanning your code, or go to **… → Settings → Print notifications**. Allow notifications in the iOS prompt.
 2. Tap **Send Test Notification** in Settings. Check for **Clawprint test**. The test sends one notification without operating the printer. Wait at least 30 seconds between tests.
 3. Allow Live Activities in iPhone Settings for Lock Screen progress during real prints. Focus, alert settings and iOS delivery limits can affect what appears.
 4. Disable **Print notifications** whenever you want. The server operator can block hosted notifications for everyone with `./clawprint notifications off`. Use `./clawprint notifications on` to allow them again. This can resume existing subscriptions and restarts the server briefly.
 
-You don't need an Apple developer account, keys, a tunnel, Home Assistant or an incoming internet port. The computer and phone need outbound HTTPS to `push.highstormlabs.com` during setup, and the iPhone must be able to reach Apple. If setup stalls, check the host clock, DNS, firewall and iPhone permissions. Reopen the app on home Wi-Fi and retry. A sleeping computer can’t report events. The camera, history and controls still require a route to your server.
+You don't need an Apple developer account, keys, a tunnel, Home Assistant or an incoming internet port. The computer and phone need outbound HTTPS to `clawprint-push.crashprone.com` during setup, and the iPhone must be able to reach Apple. If setup stalls, check the host clock, DNS, firewall and iPhone permissions. Reopen the app on home Wi-Fi and retry. A sleeping computer can’t report events. The camera, history and controls still require a route to your server.
 
 The relay receives event types, timing, progress, random event identifiers and notification routing information. Files, camera images, printer names and LAN credentials stay on your network. See [Security and privacy](SECURITY.md#optional-notifications).
 
@@ -69,7 +69,7 @@ Run `./clawprint devices` to list device IDs and pairing dates in UTC. Generate 
 
 ## Options after the test
 
-For pause, stop and AMS control, the H2C normally needs **LAN Only → Developer Mode** in addition to the Clawprint controls setting. This relaxes [Bambu’s authorization checks](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) for local software. Use only on a trusted network. Optional file access can also depend on firmware permissions. Manual spool balances, history and notifications only need reports.
+For pause, stop and AMS control, the H2C normally needs **LAN Only → Developer Mode** in addition to the Clawprint controls setting. This relaxes [Bambu’s authorization checks](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) for local software. Use only on a trusted network. Optional file access can also depend on firmware permissions. Editing a local balance, viewing history and receiving alerts require no printer control privileges.
 
 - `./clawprint controls on` allows **every paired phone** to send supported printer commands. Review `./clawprint devices` first. To block them, run `./clawprint controls off`.
 - Automatic drying starts disabled. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
