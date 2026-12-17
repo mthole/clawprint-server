@@ -2,7 +2,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
-version=0.1.0
+version=0.2.0
 release="https://github.com/mthole/clawprint-server/releases/download/v$version"
 export CLAWPRINT_IMAGE_TAG="$version"
 image="clawprint-server:$version"
@@ -19,6 +19,7 @@ Clawprint for H2C
   ./clawprint devices             List paired device IDs and dates (UTC)
   ./clawprint revoke ID           Disconnect one phone
   ./clawprint controls on|off     Permit or block printer commands from paired phones
+  ./clawprint notifications on|off  Allow or block optional hosted alerts for all phones
   ./clawprint usage on|off        Allow local print file accounting via FTPS
   ./clawprint start|stop|status   Manage the Docker containers
   ./clawprint rotate              Replace the certificate and unpair all devices
@@ -70,7 +71,7 @@ prepare_image() {
 start() {
     prepare_image
     compose up --detach --wait --wait-timeout 90 --force-recreate
-    echo "Run ./clawprint doctor --camera to check the connection, then ./clawprint pair."
+    echo "Check the connection with ./clawprint doctor --camera. For a new iPhone run ./clawprint pair."
 }
 suggest_host() {
     if command -v ipconfig >/dev/null && command -v route >/dev/null; then
@@ -125,11 +126,14 @@ setup() {
     echo
     case "$access" in *[!A-Za-z0-9]*) fail "Use the alphanumeric LAN code on the printer.";; esac
     [ "${#access}" -ge 8 ] && [ "${#access}" -le 32 ] || fail "Check the printer's LAN access code."
+    relay=1
+    if [ -f .env ] && grep -Fxq "CLAWPRINT_RELAY=0" .env; then relay=0; fi
     cat >.env.next <<EOF
 CLAWPRINT_HOST=$server
 CLAWPRINT_PORT=8443
 CLAWPRINT_CONTROLS=0
 CLAWPRINT_USAGE=0
+CLAWPRINT_RELAY=$relay
 PRINTER_HOST=$printer
 PRINTER_SERIAL=$serial
 PRINTER_NAME=$name
@@ -162,12 +166,17 @@ case "$1" in
     devices) operator devices;;
     revoke) [ "$#" -eq 2 ] || fail "Specify one device ID from ./clawprint devices."
         operator revoke "$2";;
-    controls|usage)
+    controls|usage|notifications)
         case "${2:-}" in on) value=1;; off) value=0;; *) usage; exit 2;; esac
         if [ "$1" = controls ]; then
             key=CLAWPRINT_CONTROLS
             if [ "$value" = 1 ]; then
                 confirm "All paired phones will be able to control the printer, including stopping jobs and managing drying."
+            fi
+        elif [ "$1" = notifications ]; then
+            key=CLAWPRINT_RELAY
+            if [ "$value" = 1 ]; then
+                confirm "Allow optional hosted notifications. This resumes existing phone subscriptions."
             fi
         else
             key=CLAWPRINT_USAGE
@@ -176,6 +185,10 @@ case "$1" in
             fi
         fi
         sed "s/^$key=.*/$key=$value/" .env >.env.next
+        # A 0.1.0 installation won't have a relay policy in its existing .env.
+        if [ "$key" = CLAWPRINT_RELAY ] && ! grep -q "^$key=" .env.next; then
+            printf '\n%s=%s\n' "$key" "$value" >>.env.next
+        fi
         grep -Fxq "$key=$value" .env.next || fail "Check .env configuration."
         mv .env.next .env
         start;;

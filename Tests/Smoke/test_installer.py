@@ -85,6 +85,17 @@ class InstallerTests(unittest.TestCase):
             self.assertNotIn("EXAMPLE1", configuration)
             self.assertIn("CLAWPRINT_CONTROLS=0\n", configuration)
             self.assertIn("CLAWPRINT_USAGE=0\n", configuration)
+            self.assertIn("CLAWPRINT_RELAY=1\n", configuration)
+            # Simulate a pre-relay installation and change only the new policy.
+            legacy = configuration.replace("CLAWPRINT_RELAY=1\n", "")
+            (cwd / ".env").write_text(legacy)
+            for action, expected in [("off", "0"), ("off", "0"), ("on", "1")]:
+                subprocess.run(["./clawprint", "notifications", action], cwd=root, env=env,
+                               input=b"yes\n", stdout=subprocess.PIPE, timeout=8, check=True)
+                lines = (cwd / ".env").read_text().splitlines()
+                self.assertTrue(all(line in lines for line in legacy.splitlines()))
+                self.assertEqual([l for l in lines if l.startswith("CLAWPRINT_RELAY=")],
+                                 ["CLAWPRINT_RELAY=" + expected])
 
     def test_first_download_and_display_name(self):
         for docker_arch, arch in (("aarch64","arm64"),("arm64","arm64"),

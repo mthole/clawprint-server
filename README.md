@@ -2,14 +2,14 @@
 
 Watch a print and check how much filament is left on each AMS spool from your iPhone. The Clawprint server runs on a Mac or Linux computer at home. **You don’t need Home Assistant.**
 
-**[Download ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip)** · [Mac](#mac) · [Linux](#linux) · [Help](#troubleshooting)
+**[Download ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip)** · [Mac](#mac) · [Linux](#linux) · [Notifications](#notifications) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 > [!NOTE]
-> **The server is public. The iPhone app is invite-only.** You can install the server and test the camera now. To pair a phone, you’ll need an invitation to Clawprint 0.2 (build 2 or later) in [TestFlight](https://testflight.apple.com/) and an iPhone running iOS 27 or later.
+> **The server is public. The iPhone app is invite-only.** You can install the server and test the camera now. To pair a phone, you’ll need an invitation to Clawprint 0.2 (build 3 or later) in [TestFlight](https://testflight.apple.com/) and an iPhone running iOS 27 or later.
 
 ## Before you start
 
-- **Choose a computer that can stay awake.** Keep it, the printer and your iPhone on the same trusted home network. Setup needs internet access for the initial downloads.
+- **Choose a computer that can stay awake.** Keep it, the printer and your iPhone on the same trusted home network. Setup needs internet access for downloads. Print alerts away from home are optional.
 - **Check the printer settings.** This beta uses [LAN Only](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode), LAN live view and [Developer Mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode). On the H2C display, look under **Settings → LAN Only**. If you’re switching from cloud mode, read Bambu’s warnings first. **Bambu Handy is unavailable in LAN Only mode.** Developer Mode allows local software to control the printer. Keep the printer and server off the public internet.
 - **Find the printer’s IPv4 address, serial number and LAN access code.** Look on the printer display. Your router’s connected devices list can also show the addresses of the printer and computer. Keep the code private.
 
@@ -20,7 +20,7 @@ Follow the steps for **one** computer. The installer picks the right server imag
 ### Mac
 
 1. Install and open [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/). Wait for Docker to start.
-2. [Download the installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip). Double-click it if needed. Move the extracted `clawprint-0.1.0` folder somewhere you’ll keep it.
+2. [Download the installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip). Double-click it if needed. Move the extracted `clawprint-0.2.0` folder somewhere you’ll keep it.
 3. Open **Terminal**. Type `cd` followed by a space, drag that folder into Terminal and press **Return**.
 4. Continue with [step 2](#2-start-the-server).
 
@@ -31,9 +31,9 @@ Follow the steps for **one** computer. The installer picks the right server imag
 3. In a directory you’ll keep, run the commands below. Use the copy button to get the full download link.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.tar.gz -o clawprint-0.1.0.tar.gz
-tar -xzf clawprint-0.1.0.tar.gz
-cd clawprint-0.1.0
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.tar.gz -o clawprint-0.2.0.tar.gz
+tar -xzf clawprint-0.2.0.tar.gz
+cd clawprint-0.2.0
 ```
 
 ## 2. Start the server
@@ -74,7 +74,7 @@ The check confirms that a camera frame arrived, then discards it. With **one fou
 ## 4. Pair your iPhone
 
 1. Open your private invitation and install Clawprint through [TestFlight](https://apps.apple.com/app/testflight/id899247664).
-2. On the computer, maximize the terminal window so the entire QR code fits. From the `clawprint-0.1.0` folder, run the command below.
+2. On the computer, maximize the terminal window so the entire QR code fits. From the `clawprint-0.2.0` folder, run the command below.
 
    ```sh
    ./clawprint pair
@@ -85,12 +85,43 @@ The check confirms that a camera frame arrived, then discards it. With **one fou
 
 Each QR code is **single-use and expires in five minutes**. Run the command again for a fresh code or another phone. Keep the code out of screenshots and messages. On a trusted Mac with Universal Clipboard, you can also run `./clawprint pair --text | pbcopy` and tap **Paste** in Clawprint.
 
+## Notifications
+
+On **server 0.2.0** and **TestFlight 0.2 build 3** or later, choose **Turn On** after pairing and allow notifications in iOS. You can also opt in later.
+
+1. On your home Wi-Fi, open **Clawprint → … → Settings → Print notifications**.
+2. Turn it on and tap **Send Test Notification**. Look for **Clawprint test** on your iPhone. This works with printer controls disabled and no print running.
+3. For progress on the Lock Screen, allow **Live Activities** in iPhone Settings. A real print starts the activity.
+
+Leave the computer awake and online. Alerts can reach you away from home. Viewing video and using controls still requires a connection to your home network. The optional hosted relay handles notification identifiers, event types and progress. Printer credentials, filenames and video stay local. [See what’s shared](SECURITY.md#optional-notifications).
+
+## Upgrade
+
+Already paired with 0.1.0? Update Clawprint in TestFlight. On the **same Docker host**, extract the new installer alongside the old one. Between prints, back up the old folder and Docker volumes. From the parent folder, run these commands if the two folders still have their original names.
+
+```sh
+./clawprint-0.1.0/clawprint stop
+cp -p clawprint-0.1.0/.env clawprint-0.2.0/.env
+cd clawprint-0.2.0
+./clawprint start
+./clawprint doctor --camera
+```
+
+Keep the same Docker project and volumes. Skip setup and pairing. Your existing phones can now opt in from Settings. If you customized the old Compose file, review [the upgrade notes](ARCHITECTURE.md#persistence-and-updates) first.
+
 ## Troubleshooting
+
+<details>
+<summary>Print notifications are missing</summary>
+
+Check the app and server versions above. Connect the iPhone to home Wi-Fi for setup. Allow notifications in iPhone Settings, check Focus and Notification Center, then retry the test after 30 seconds. Both devices need outbound HTTPS to `push.highstormlabs.com`. No router ports need to be opened. [More help](QUICKSTART.md#notifications)
+
+</details>
 
 <details>
 <summary>Terminal can’t find the installer</summary>
 
-Run `ls` in Terminal. You should see `clawprint` and `compose.yaml`. If you downloaded the source by mistake, use the [installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip).
+Run `ls` in Terminal. You should see `clawprint` and `compose.yaml`. If you downloaded the source by mistake, use the [installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip).
 
 </details>
 
@@ -104,7 +135,7 @@ Open Docker Desktop on the Mac or start Docker Engine on Linux. Check that `dock
 <details>
 <summary>Mac setup reports an unbound variable</summary>
 
-Download the [current installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.1.0/clawprint-0.1.0.zip) again. Revision 2 fixes this first-download issue.
+Download the [current installer ZIP](https://github.com/mthole/clawprint-server/releases/download/v0.2.0/clawprint-0.2.0.zip) again.
 
 </details>
 
@@ -141,7 +172,7 @@ Pairings and inventory live in Docker volumes. **Deleting the volumes erases tha
 
 ## More features
 
-You can view job history, check AMS temperature and humidity, and edit local balances for spools that don’t report an amount. Push notifications and Live Activities are unavailable in this local beta.
+You can view job history, check AMS temperature and humidity, and edit local balances for spools that don’t report an amount.
 
 - [Manage devices, opt into controls or troubleshoot the network](QUICKSTART.md)
 - [Review security and data storage](SECURITY.md)
@@ -156,7 +187,7 @@ This pilot targets one H2C per installation. The portable package has been teste
 ```sh
 git clone https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout installer-0.1.0-r2
+git checkout v0.2.0
 ./clawprint build
 ./clawprint setup
 ```

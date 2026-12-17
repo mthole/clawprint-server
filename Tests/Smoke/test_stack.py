@@ -98,7 +98,11 @@ def check_stack():
             break
         time.sleep(1)
     assert incoming["printerName"] == "Lab H2C"
-    assert sorted(incoming["serverFeatures"]) == ["camera", "inventory"]
+    assert sorted(incoming["serverFeatures"]) == ["camera", "inventory", "notificationRelay"]
+    request(pin, "/v1/relay", 401)
+    info = json.loads(request(pin, "/v1/relay", 200, device))
+    assert not info["enabled"] and len(info["route"]) == 64 and "push" not in incoming["serverFeatures"]
+    request(pin, "/v1/relay/test", 409, device, {})
     assert incoming["online"] and incoming["printer"]["jobName"] == "Window planter"
     assert [(u["id"], len(u["trays"])) for u in incoming["printer"]["ams"]] == [(0, 4), (128, 1)]
     assert not incoming["filament"]["autoDry"] and not incoming["filament"]["deduct"]

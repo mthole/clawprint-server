@@ -1,6 +1,6 @@
 services:
   fixture:
-    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.1.0}
+    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.2.0}
     pull_policy: never
     healthcheck: {disable: true}
     entrypoint: ["python3", "/fixture.py"]
@@ -23,3 +23,10 @@ services:
         export TEST_CODE
         exec /usr/local/bin/go2rtc -config /video.yaml
     logging: {driver: "none"}
+
+# Isolate the synthetic printer on its own subnet without changing any LAN routes.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: "${CLAWPRINT_TEST_SUBNET:-10.213.46.0/28}"

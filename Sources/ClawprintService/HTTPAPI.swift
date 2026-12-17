@@ -13,6 +13,7 @@ import NIOCore
 public struct HTTPAPI: Sendable {
     public var apiToken: String
     public var pairing: Pairing?
+    public var relay: NotificationRelay?
     public var name = "H2C"
     public var commandsEnabled = true
     public var pushesEnabled = true
@@ -84,6 +85,32 @@ public struct HTTPAPI: Sendable {
         }
         let v1 = router.group("v1").add(middleware: BearerAuth(token: apiToken, pairing: pairing))
 
+        if let relay = api.relay, api.pairing != nil {
+            v1.get("relay") { request, _ in
+                let token = String((request.headers[.authorization] ?? "").dropFirst(7))
+                return try json(await relay.settings(token))
+            }
+            v1.post("relay/:operation") { request, context in
+                let token = String((request.headers[.authorization] ?? "").dropFirst(7))
+                let operation = try context.parameters.require("operation")
+                do {
+                    switch operation {
+                    case "enable": try await relay.enable(token)
+                    case "disable": try await relay.disable(token)
+                    case "test": try await relay.test(token)
+                    default: return Response(status: .notFound)
+                    }
+                    return try json(await relay.settings(token))
+                } catch RelayFailure.limited {
+                    return try json(ClawprintAPI.Problem(error: "Wait a moment and try again."),status: .tooManyRequests)
+                } catch RelayFailure.refused, RelayFailure.disabled {
+                    return try json(ClawprintAPI.Problem(error: "Enable notifications again on this phone."),status: .conflict)
+                } catch {
+                    return try json(ClawprintAPI.Problem(error: "Couldn’t reach the notification service."),status: .serviceUnavailable)
+                }
+            }
+        }
+
         v1.get("state") { request, _ in
             let token = String((request.headers[.authorization] ?? "").dropFirst(7))
             let key = Pairing.digest("clawprint-camera:" + token).prefix(32)
@@ -103,6 +130,7 @@ public struct HTTPAPI: Sendable {
             if api.commandsEnabled { features.append("controls") }
             if api.pushesEnabled { features.append("push") }
             if api.usageEnabled { features.append("usage") }
+            if api.relay != nil && api.pairing != nil { features.append("notificationRelay") }
             // Existing reverse-proxy deployments have their own rack labels and
             // support the entire legacy feature set. Preserve that client contract.
             let legacy = api.pairing == nil && api.commandsEnabled && api.pushesEnabled && api.usageEnabled
@@ -110,7 +138,11 @@ public struct HTTPAPI: Sendable {
             if status.online, let printer = status.printer,
                let value = request.headers.first(where: { $0.name.canonicalName == "x-clawprint-apns" })?.value,
                let environment = APNsEnvironment(rawValue: value) {
-                status.activityChannel = await api.store.state.channel(for: printer, environment: environment)
+                if let relay = api.relay {
+                    status.activityChannel = await relay.channel(token, for: printer)
+                } else {
+                    status.activityChannel = await api.store.state.channel(for: printer, environment: environment)
+                }
             }
             status.filament = await api.filament?.view
             if let snapshot = status.printer, snapshot.gcodeState == .finish {
@@ -188,6 +220,7 @@ public struct HTTPAPI: Sendable {
             v1.delete("pairing") { request, _ in
                 let token = String((request.headers[.authorization] ?? "").dropFirst(7))
                 try await pairing.revoke(token)
+                try? await api.relay?.disable(token)
                 return Response(status: .noContent)
             }
         }

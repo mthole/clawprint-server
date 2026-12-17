@@ -103,11 +103,14 @@ if pushes == nil { logger.info("Local mode. Events are available in the app.") }
 let connection = PrinterConnection(config: config, monitor: monitor, logger: logger)
 let camera = try config.go2rtc.map { try Camera(go2rtc: $0, dataDirectory: config.dataDirectory) }
 let registry = paired ? try Pairing(directory: config.dataDirectory) : nil
+let relay: NotificationRelay? = paired && environment["CLAWPRINT_RELAY"] != "0"
+    ? try NotificationRelay(directory: config.dataDirectory) : nil
 let api = (paired ? "" : config.apiToken).map {
     var endpoint = HTTPAPI(apiToken: $0, monitor: monitor, store: store, camera: camera, eventLog: log, filament: filament,
             sendCommand: { command in try await connection.send(command) },
             onRegister: { device in await pushes?.registered(device) })
     endpoint.pairing = registry
+    endpoint.relay = relay
     endpoint.pushesEnabled = pushes != nil && !paired
     endpoint.name = String((environment["PRINTER_NAME"] ?? "H2C").prefix(40))
     endpoint.commandsEnabled = controls
@@ -118,6 +121,7 @@ if api == nil { logger.warning("no CLAWPRINT_API_TOKEN: the API is off") }
 
 await withTaskGroup(of: Void.self) { group in
     group.addTask { await connection.run() }
+    if let relay { group.addTask { await relay.run() } }
     if let api {
         group.addTask {
 
@@ -157,6 +161,7 @@ await withTaskGroup(of: Void.self) { group in
             if event.wantsSnapshot, let camera {
                 do { try await camera.keepFrame(for: event.id) } catch { logger.warning("no frame for the alert: \(error)") }
             }
+            relay?.submit(.event(event, emitted.snapshot))
             await pushes?.handle(event, snapshot: emitted.snapshot)
         }
     }
@@ -165,7 +170,7 @@ await withTaskGroup(of: Void.self) { group in
             if let p = await monitor.snapshot, let last = await monitor.lastReportAt, Date.now.timeIntervalSince(last) < 15 {
                 do {
                     let changes = try await filament.observe(p)
-                    for unit in changes.confirmed { await pushes?.dryerConfirmed(unit) }
+                    for unit in changes.confirmed { relay?.submit(.drying); await pushes?.dryerConfirmed(unit) }
                     for command in changes.commands where controls {
                         guard let current = await monitor.snapshot, let stamp = await monitor.lastReportAt,
                               Date.now.timeIntervalSince(stamp) < 15,
@@ -183,7 +188,10 @@ await withTaskGroup(of: Void.self) { group in
             try? await Task.sleep(for: .seconds(10))
             // Only on fresh reports: refreshing a stale snapshot would hide an offline printer.
             if let s = await monitor.snapshot, let last = await monitor.lastReportAt, Date().timeIntervalSince(last) < 30 {
+                relay?.submit(.tick(s))
                 await pushes?.progress(s)
+            } else {
+                relay?.submit(.tick(nil))
             }
         }
     }

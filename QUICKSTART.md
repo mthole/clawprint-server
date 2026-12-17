@@ -10,7 +10,7 @@ This beta connects one Bambu Lab H2C to Clawprint on your iPhone. The server sta
 - Use a trusted home network. The phone must reach the host on TCP 8443. The host must reach the printer on TCP 8883 and 322. Never forward these ports from the internet.
 - Have your H2C’s local IP address, serial number and LAN access code handy. Reserve the host and printer IPs in your router if you can.
 - This beta targets an H2C already configured for LAN Only and Developer Mode. [Bambu Lab explains the security implications of this mode](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15). If this changes how you use your printer, stop here and decide whether local access suits you.
-- For the phone, use the **Clawprint 0.2 beta (build 2 or later)** through TestFlight on iOS 27 or later. You can finish the server check before the invitation arrives.
+- For the phone, use the **Clawprint 0.2 beta (build 3 or later)** through TestFlight on iOS 27 or later. You can finish the server check before the invitation arrives.
 
 ## Install
 
@@ -48,7 +48,20 @@ If scanning is awkward, maximize Terminal before running the command again. An 8
 4. Quit and reopen Clawprint. It should reconnect without another scan.
 5. Optionally run `./clawprint stop`, then `./clawprint start`. Your pairing and inventory should survive.
 
-The default is read-only **for the printer**. Paired phones can still see the camera, history and inventory and edit manual balances. There is no need to start a print, send a command, or heat a spool to test it. Push notifications and Live Activities are unavailable in this local beta. Print history is available in the app.
+The default is read-only **for the printer**. Paired phones can still see the camera, history and inventory and edit manual balances. There is no need to start a print, send a command, or heat a spool to test it. Print history is available in the app.
+
+## Notifications
+
+The server works locally with alerts off. For optional push alerts and Live Activities, use server **0.2.0** and Clawprint **0.2 build 3** or newer. Set this up separately for each iPhone.
+
+1. Connect to home Wi-Fi. Accept the offer after scanning your code, or go to **… → Settings → Print notifications**. Allow notifications in the iOS prompt.
+2. Tap **Send Test Notification** in Settings. Check for **Clawprint test**. The test sends one notification without operating the printer. Wait at least 30 seconds between tests.
+3. Allow Live Activities in iPhone Settings for Lock Screen progress during real prints. Focus, alert settings and iOS delivery limits can affect what appears.
+4. Disable **Print notifications** whenever you want. The server operator can block hosted notifications for everyone with `./clawprint notifications off`. Use `./clawprint notifications on` to allow them again. This can resume existing subscriptions and restarts the server briefly.
+
+You don't need an Apple developer account, keys, a tunnel, Home Assistant or an incoming internet port. The computer and phone need outbound HTTPS to `push.highstormlabs.com` during setup, and the iPhone must be able to reach Apple. If setup stalls, check the host clock, DNS, firewall and iPhone permissions. Reopen the app on home Wi-Fi and retry. A sleeping computer can’t report events. The camera, history and controls still require a route to your server.
+
+The relay receives event types, timing, progress, random event identifiers and notification routing information. Files, camera images, printer names and LAN credentials stay on your network. See [Security and privacy](SECURITY.md#optional-notifications).
 
 ## Paired phones
 

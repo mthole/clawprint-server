@@ -13,6 +13,16 @@
 - The `data` volume stores the certificate and key, pairing hashes, filament state, local job metadata, events and event snapshots. Snapshot retention is approximately one day, with cleanup on use or restart. Event history and inventory persist. The optional FTPS worker keeps print archives in memory. No photos or credentials are bundled with the installer.
 - Rotate the one-year certificate before expiry or when changing the host address. `./clawprint rotate` replaces it and unpairs phones. Retired identity files remain in the protected data volume for operator recovery. Update the LAN code on the printer if it was disclosed, then run setup again.
 
+## Optional notifications
+
+Pairing alone does not enroll a phone. When you opt in, the app verifies this installation with Apple App Attest and registers its Apple notification tokens directly with the Clawprint relay at `push.highstormlabs.com`. Your server signs requests for the public key associated with that pairing. The public installer has no Apple signing key. No inbound internet service is required.
+
+- The relay receives a per-pairing public key, proof of app authenticity, Apple routing tokens, random event and print identifiers, event type and time, and optional progress, layer count and estimated finish. It constructs the messages that Apple delivers. Apple and the HTTPS edge provider process network traffic, which can include IP addresses.
+- Printer names and serial numbers, job names, print files, LAN codes, pairing credentials, camera data and commands are excluded from this protocol. The alert text is generic. Consider hiding Lock Screen previews on a shared device.
+- The service encrypts delivery tokens and Live Activity channels at rest. It retains short-lived delivery identifiers to suppress duplicates. Disabling a phone clears its delivery targets when the relay receives the revocation. Verification records expire after 90 days without renewal. Open Clawprint on your home network periodically to renew.
+- Turn off **Print notifications** in the app to opt out, or revoke a lost phone on your server. A disconnected server may be unable to notify the relay of a revocation. Previously queued alerts can still arrive. Blocking relay use with `./clawprint notifications off` pauses sending for the whole server and preserves existing choices.
+- Notifications are best effort. Network failures, power loss and iOS settings may delay or suppress them. Continue to supervise the printer.
+
 ## Reporting
 
 Report a suspected vulnerability privately to the repository owner. Give a minimal description and affected release. Do not share reproduction details publicly before a fix is available.
