@@ -49,7 +49,7 @@ The iOS client is a separate private beta. You can run the server checks without
 ```sh
 git clone https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout v0.1.0
+git checkout installer-0.1.0-r2
 ./clawprint build
 ./clawprint setup
 ```
@@ -58,6 +58,7 @@ The Dockerfile pins the Swift dependencies through `Package.resolved`. The build
 
 ```sh
 swift test -j 3
+python3 Tests/Smoke/test_installer.py
 python3 Tests/Smoke/test_usage.py
 ./clawprint build
 python3 Tests/Smoke/test_stack.py

@@ -1,0 +1,100 @@
+"""Test a first install in the system's actual /bin/sh. No Docker, printer or network."""
+from pathlib import Path
+import hashlib
+import os
+import pty
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[2] / "clawprint"
+VERSION = re.search(r"^version=([0-9.]+)$", SOURCE.read_text(), re.M)[1]
+
+DOCKER = """#!/bin/sh
+set -eu
+case "$1 $2" in
+    "info --format") echo "$TEST_ARCH" ;;
+    "image inspect") test -f loaded ;;
+    "load --input") test "$(cat "$3")" = "sample-image" && touch loaded ;;
+    "compose version") exit 0 ;;
+    "compose --env-file")
+        case "$4 $6" in
+            "-f config") exit 0 ;;
+            "-f run") cat >/dev/null ;;
+            "-f up") test -f loaded ;;
+            *) exit 4 ;;
+        esac ;;
+    *) exit 3 ;;
+esac
+"""
+
+CURL = """#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        https://*) printf '%s' "$1" > download ;;
+        -o) printf 'sample-image' > "$2"; exit 0 ;;
+    esac
+    shift
+done
+exit 1
+"""
+
+
+class InstallerTests(unittest.TestCase):
+    def install(self, docker_arch, arch, valid=True):
+        with tempfile.TemporaryDirectory(prefix="clawprint test ") as root:
+            cwd = Path(root)
+            shutil.copy(SOURCE, cwd)
+            for name, contents in (("docker", DOCKER), ("curl", CURL)):
+                path = cwd / name
+                path.write_text(contents)
+                path.chmod(0o755)
+            filename = f"clawprint-linux-{arch}.tar.gz"
+            expected = hashlib.sha256(b"sample-image").hexdigest() if valid else "0"*64
+            (cwd / "SHA256SUMS").write_text(f"{expected}  {filename}\n")
+            env = {"PATH":f"{cwd}:/usr/bin:/bin:/usr/sbin:/sbin", "TEST_ARCH":docker_arch,
+                   "LANG":os.getenv("LANG","en_US.UTF-8"), "HOME":root}
+            parent, child = pty.openpty()
+            try:
+                with subprocess.Popen(["./clawprint","setup"], cwd=root, env=env,
+                                     stdin=child, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+                    os.write(parent, b"10.7.0.10\n10.7.0.20\nEXAMPLEH2C00001\nShop H2C\nEXAMPLE1\n")
+                    try:
+                        output = proc.communicate(timeout=15)[0]
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                        raise
+            finally:
+                os.close(parent)
+                os.close(child)
+            self.assertEqual((cwd / "download").read_text(),
+                f"https://github.com/mthole/clawprint-server/releases/download/v{VERSION}/{filename}")
+            if not valid:
+                self.assertNotEqual(proc.returncode,0)
+                self.assertIn(b"Incorrect server checksum", output)
+                self.assertFalse((cwd / "loaded").exists())
+                self.assertFalse((cwd / ".env").exists())
+                return
+            self.assertEqual(proc.returncode, 0, output)
+            configuration = (cwd / ".env").read_text()
+            self.assertIn("PRINTER_NAME=Shop H2C\n", configuration)
+            self.assertNotIn("EXAMPLE1", configuration)
+            self.assertIn("CLAWPRINT_CONTROLS=0\n", configuration)
+            self.assertIn("CLAWPRINT_USAGE=0\n", configuration)
+
+    def test_first_download_and_display_name(self):
+        for docker_arch, arch in (("aarch64","arm64"),("arm64","arm64"),
+                                  ("x86_64","amd64"),("amd64","amd64")):
+            with self.subTest(architecture=docker_arch):
+                self.install(docker_arch,arch)
+
+    def test_bad_download_never_loaded(self):
+        self.install("arm64","arm64",valid=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

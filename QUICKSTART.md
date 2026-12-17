@@ -31,7 +31,7 @@ Wait up to a minute for the first report. The check should confirm HTTPS, show h
 
 Open Clawprint on the same network, choose **Scan pairing code**, allow Camera and Local Network access, and scan the terminal. Do not use the iPhone’s Camera app for this step. A code works once and expires after five minutes. Generate another for each additional phone. Keep the code private.
 
-If scanning is awkward, widen Terminal and run the command again. On a trusted Mac with Universal Clipboard, `./clawprint pair --text | pbcopy` lets you tap **Paste** in Clawprint. Over SSH from that Mac, run the pairing command remotely and pipe its output into the Mac’s local `pbcopy`. Keep codes out of messages, screenshots and clipboard history.
+If scanning is awkward, maximize Terminal before running the command again. An 80-column window with 40 visible lines gives the code room to fit. On a trusted Mac with Universal Clipboard, `./clawprint pair --text | pbcopy` lets you tap **Paste** in Clawprint. Over SSH from that Mac, run the pairing command remotely and pipe its output into the Mac’s local `pbcopy`. Keep codes out of messages, screenshots and clipboard history.
 
 ## First test
 
