@@ -1,0 +1,242 @@
+import BambuKit
+import Crypto
+import Foundation
+
+/// Builds the APNs payloads. Pure: tested without APNs.
+public enum Pushes {
+    /// Notification categories the app registers, with the buttons each shows.
+    public enum Category: String, Sendable {
+        /// Pause, Stop (Stop asks for Face ID).
+        case running = "PRINT_RUNNING"
+        /// Resume, Stop.
+        case paused = "PRINT_PAUSED"
+    }
+
+    static func category(for event: PrinterEvent) -> Category? {
+        switch event.actions {
+        case [.pause, .stop]: .running
+        case [.resume, .stop]: .paused
+        default: nil
+        }
+    }
+
+    /// The alert for an event. `threadID` groups one print's alerts.
+    public static func alert(for event: PrinterEvent) -> APNsRequest {
+        var alert: [String: Any] = ["title": event.title, "body": event.body]
+        if let job = event.jobName { alert["subtitle"] = job }
+        var aps: [String: Any] = [
+            "alert": alert,
+            "sound": "default",
+            "interruption-level": event.urgency == .timeSensitive ? "time-sensitive" : event.urgency.rawValue,
+            "thread-id": "print-" + (event.jobName ?? "printer"),
+        ]
+        if let category = category(for: event) { aps["category"] = category.rawValue }
+        var eventInfo: [String: Any] = ["id": event.id, "kind": event.kind.rawValue]
+        // The app sends it back with Pause/Resume/Stop, so an old alert can't act on a newer print.
+        if let task = event.taskID { eventInfo["taskID"] = task }
+        var payload: [String: Any] = ["event": eventInfo]
+        if event.wantsSnapshot {
+            // The Notification Service Extension fetches /v1/snapshot.jpg?event=<id> and attaches it.
+            aps["mutable-content"] = 1
+        }
+        payload["aps"] = aps
+        return APNsRequest(
+            pushType: .alert,
+            priority: event.urgency == .passive ? 5 : 10,
+            collapseID: collapseID(for: event),
+            expiration: event.at.addingTimeInterval(6 * 3600),
+            payload: JSONObject(try! JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
+        )
+    }
+
+    /// A newer alert of the same sort replaces the older one on the phone. ASCII and short
+    /// (APNs allows 64 bytes): the job is hashed.
+    static func collapseID(for event: PrinterEvent) -> String? {
+        let job = SHA256.hash(data: Data((event.taskID ?? event.jobName ?? "").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return switch event.kind {
+        case .hmsWarning: "hms-\(event.code.map { String($0.prefix(40)) } ?? "")"
+        case .printingWithoutFilament: "no-filament-\(job)"
+        case .offlineMidPrint: "offline-\(job)"
+        case .paused: "paused-\(job)"
+        default: nil
+        }
+    }
+
+    public enum ActivityEvent: String, Sendable { case start, update, end }
+
+    /// A Live Activity push. `start` carries the attributes, an alert, and either the channel
+    /// to listen on or a request for a per-activity token.
+    public static func activity(
+        _ event: ActivityEvent,
+        content: PrintActivityAttributes.ContentState,
+        at now: Date,
+        priority: Int,
+        attributes: PrintActivityAttributes? = nil,
+        alert: (title: String, body: String)? = nil,
+        channelID: String? = nil,
+        dismissAt: Date? = nil
+    ) -> APNsRequest {
+        // Default JSONEncoder: ActivityKit decodes content dates as seconds since 2001.
+        let contentJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(content))
+        var aps: [String: Any] = [
+            "timestamp": Int(now.timeIntervalSince1970),
+            "event": event.rawValue,
+            "content-state": contentJSON,
+        ]
+        if event != .end { aps["stale-date"] = Int(now.addingTimeInterval(10 * 60).timeIntervalSince1970) }
+        if let dismissAt { aps["dismissal-date"] = Int(dismissAt.timeIntervalSince1970) }
+        if let alert { aps["alert"] = ["title": alert.title, "body": alert.body] }
+        if event == .start, let attributes {
+            aps["attributes-type"] = "PrintActivityAttributes"
+            aps["attributes"] = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(attributes))
+            if let channelID {
+                aps["input-push-channel"] = channelID
+            } else {
+                aps["input-push-token"] = 1
+            }
+        }
+        return APNsRequest(
+            pushType: .liveactivity,
+            priority: priority,
+            // Broadcasts must carry an expiration; an hour covers a phone briefly offline.
+            expiration: now.addingTimeInterval(3600),
+            payload: JSONObject(try! JSONSerialization.data(withJSONObject: ["aps": aps], options: [.sortedKeys]))
+        )
+    }
+}
+
+/// Decides when the Live Activity starts, updates and ends. Pure, like the event engine.
+///
+/// - Starts on `started`.
+/// - Priority 10 update on a change of phase (paused, resumed, a problem); priority 5 for
+///   progress, at most once a minute, and only when the layer or percent moved.
+/// - Ends on finished, failed or canceled, left on screen for 30 minutes.
+/// - A refresh at least every 8 minutes while printing, so a long pause or layer doesn't look
+///   stale (the stale date is 10 minutes ahead).
+public struct ActivityPlanner: Codable, Sendable {
+    public enum Push: Sendable, Equatable {
+        case start(PrintActivityAttributes, PrintActivityAttributes.ContentState, alert: String)
+        case update(PrintActivityAttributes.ContentState, priority: Int)
+        case end(PrintActivityAttributes.ContentState, dismissAt: Date)
+    }
+
+    public private(set) var active: PrintActivityAttributes?
+    /// The print run the activity is for (`task_id`), to notice a different print after a restart.
+    public private(set) var activeTaskID: String?
+    public private(set) var lastSent: PrintActivityAttributes.ContentState?
+    public private(set) var lastProgressAt: Date?
+    /// The last end sent, for a phone whose activity token arrives after it.
+    public private(set) var lastEnd: Ended?
+    public var progressEvery: TimeInterval = 60
+    public var refreshEvery: TimeInterval = 8 * 60
+
+    public struct Ended: Codable, Sendable, Equatable {
+        public var content: PrintActivityAttributes.ContentState
+        public var dismissAt: Date
+    }
+
+    // Saved in state.json: every field optional on the way in, so a file from an older version
+    // still loads; the timings are settings, not state, and aren't saved.
+    private enum CodingKeys: String, CodingKey { case active, activeTaskID, lastSent, lastProgressAt, lastEnd }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        active = try c.decodeIfPresent(PrintActivityAttributes.self, forKey: .active)
+        activeTaskID = try c.decodeIfPresent(String.self, forKey: .activeTaskID)
+        lastSent = try c.decodeIfPresent(PrintActivityAttributes.ContentState.self, forKey: .lastSent)
+        lastProgressAt = try c.decodeIfPresent(Date.self, forKey: .lastProgressAt)
+        lastEnd = try c.decodeIfPresent(Ended.self, forKey: .lastEnd)
+    }
+
+    public init() {}
+
+    public mutating func handle(_ event: PrinterEvent, snapshot s: PrinterSnapshot, now: Date) -> [Push] {
+        switch event.kind {
+        case .started:
+            let attributes = PrintActivityAttributes(jobName: event.jobName ?? "Print",
+                printerName: ProcessInfo.processInfo.environment["PRINTER_NAME"] ?? "Printer")
+            let content = PrintActivityAttributes.ContentState(s, now: now)
+            var pushes: [Push] = []
+            if active != nil, let last = lastSent { pushes += end(last, now: now) } // never ended
+            active = attributes
+            activeTaskID = event.taskID
+            lastSent = content
+            lastProgressAt = now
+            lastEnd = nil
+            return pushes + [.start(attributes, content, alert: event.title)]
+        case .finished, .failed, .canceled:
+            guard active != nil else { return [] }
+            var content = PrintActivityAttributes.ContentState(s, now: now, note: event.kind == .finished ? nil : event.detail)
+            content.phase = event.kind == .finished ? .finished : event.kind == .failed ? .failed : .canceled
+            if event.kind == .finished { content.percent = 100 }
+            return end(content, now: now)
+        case .paused, .printingWithoutFilament, .hmsWarning:
+            guard active != nil else { return [] }
+            let note = event.kind == .paused ? event.detail : event.title
+            return send(PrintActivityAttributes.ContentState(s, now: now, note: note), priority: 10, now: now)
+        case .firstLayerDone, .offlineMidPrint:
+            return []
+        }
+    }
+
+    /// Call with each new snapshot (or every few seconds).
+    public mutating func progress(_ s: PrinterSnapshot, now: Date) -> [Push] {
+        guard active != nil, s.isPrinting else { return [] }
+        let content = PrintActivityAttributes.ContentState(s, now: now, note: s.gcodeState == .pause ? lastSent?.note : nil)
+        guard let last = lastSent else { return send(content, priority: 5, now: now) }
+        if content.phase != last.phase { return send(content, priority: 10, now: now) } // e.g. resumed
+        let since = now.timeIntervalSince(lastProgressAt ?? .distantPast)
+        let etaMoved = switch (content.endsAt, last.endsAt) {
+        case let (a?, b?): abs(a.timeIntervalSince(b)) > 120
+        case (nil, nil): false
+        default: true
+        }
+        let moved = content.layer != last.layer || content.percent != last.percent || etaMoved
+        if (moved && since >= progressEvery) || since >= refreshEvery {
+            return send(content, priority: 5, now: now)
+        }
+        return []
+    }
+
+    /// Once, with the first full report after the service starts: an activity left from before
+    /// a restart whose print is over, or that belongs to a different print, is ended.
+    public mutating func reconcile(_ s: PrinterSnapshot, now: Date) -> [Push] {
+        guard let attributes = active, let last = lastSent else { return [] }
+        let otherPrint = if let id = s.taskID, let mine = activeTaskID { id != mine }
+                         else if let job = s.jobName { job != attributes.jobName }
+                         else { false }
+        guard otherPrint || !s.isPrinting else {
+            if activeTaskID == nil { activeTaskID = s.taskID } // same print: learn its id
+            return []
+        }
+        var content = last
+        content.endsAt = nil
+        if otherPrint {
+            // How it ended isn't known; don't claim it's still printing.
+            content.phase = .canceled
+            content.note = "Ended while Clawprint was offline."
+        } else {
+            content.phase = s.gcodeState == .finish ? .finished
+                : (s.gcodeState == .failed && s.printError?.isCancel != true) ? .failed : .canceled
+            content.note = nil
+            if content.phase == .finished { content.percent = 100 }
+        }
+        return end(content, now: now, dismissAfter: 10 * 60)
+    }
+
+    private mutating func end(_ content: PrintActivityAttributes.ContentState, now: Date,
+                              dismissAfter: TimeInterval = 30 * 60) -> [Push] {
+        active = nil
+        activeTaskID = nil
+        lastSent = nil
+        let dismissAt = now.addingTimeInterval(dismissAfter)
+        lastEnd = Ended(content: content, dismissAt: dismissAt)
+        return [.end(content, dismissAt: dismissAt)]
+    }
+
+    private mutating func send(_ content: PrintActivityAttributes.ContentState, priority: Int, now: Date) -> [Push] {
+        lastSent = content
+        lastProgressAt = now
+        return [.update(content, priority: priority)]
+    }
+}

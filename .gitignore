@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+.DS_Store
+.env
+.*.env
+data/
+secrets/
+dist/
+*.key
+*.pem
+*.p8
+*.log
+__pycache__/
+.env.next
+*.tar.gz
+*.zip

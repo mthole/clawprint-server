@@ -1,0 +1,62 @@
+name: clawprint
+services:
+  server:
+    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.1.0}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${CLAWPRINT_HOST:?Run ./clawprint setup}:${CLAWPRINT_PORT:-8443}:8443"
+    environment:
+      CLAWPRINT_HOST: "${CLAWPRINT_HOST}"
+      CLAWPRINT_PORT: "${CLAWPRINT_PORT:-8443}"
+      CLAWPRINT_CONTROLS: "${CLAWPRINT_CONTROLS:-0}"
+      CLAWPRINT_USAGE: "${CLAWPRINT_USAGE:-0}"
+      CLAWPRINT_PAIRING: "1"
+      CLAWPRINT_TLS: /data/tls
+      PRINTER_HOST: "${PRINTER_HOST:?Run ./clawprint setup}"
+      PRINTER_NAME: "${PRINTER_NAME:-H2C}"
+      PRINTER_SERIAL: "${PRINTER_SERIAL:?Run ./clawprint setup}"
+      PRINTER_ACCESS_CODE_FILE: /printer/code
+      GO2RTC_URL: http://127.0.0.1:1984
+    volumes:
+      - data:/data
+      - printer:/printer
+    logging:
+      options: {max-size: "5m", max-file: "2"}
+  camera:
+    image: alexxit/go2rtc:1.10.0@sha256:1908d097d1747e52abc5d17b337869d8bc7c3929938b7d26606550b23287752f
+    network_mode: "service:server"
+    depends_on:
+      server:
+        condition: service_healthy
+        restart: true
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PRINTER_HOST: "${PRINTER_HOST}"
+    volumes:
+      - printer:/printer:ro
+      - ./go2rtc.yaml:/config/go2rtc.yaml:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        PRINTER_ACCESS_CODE="$$(cat /printer/code)"
+        export PRINTER_ACCESS_CODE
+        exec /usr/local/bin/go2rtc -config /config/go2rtc.yaml
+    # Third-party camera errors can include source URLs. Keep them out of logs.
+    logging: {driver: "none"}
+volumes:
+  data:
+  printer:

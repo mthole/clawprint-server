@@ -1,0 +1,25 @@
+services:
+  fixture:
+    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.1.0}
+    pull_policy: never
+    healthcheck: {disable: true}
+    entrypoint: ["python3", "/fixture.py"]
+    volumes:
+      - ./Tests/Smoke/fixture.py:/fixture.py:ro
+      - printer:/printer:ro
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+  test-video:
+    image: alexxit/go2rtc:1.10.0@sha256:1908d097d1747e52abc5d17b337869d8bc7c3929938b7d26606550b23287752f
+    network_mode: "service:fixture"
+    user: "1000:1000"
+    volumes:
+      - ./Tests/Smoke/video.yaml:/video.yaml:ro
+      - printer:/printer:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        TEST_CODE="$$(cat /printer/code)"
+        export TEST_CODE
+        exec /usr/local/bin/go2rtc -config /video.yaml
+    logging: {driver: "none"}

@@ -1,0 +1,235 @@
+#!/usr/bin/python3
+"""Local operator commands. Never log a printer password, invite or bearer token."""
+import base64
+import datetime as dt
+import fcntl
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+
+os.umask(0o077)
+ENV = os.environ
+DATA = Path(ENV.get("CLAWPRINT_DATA", "/data"))
+PAIR = DATA / "pairing"
+TLS = DATA / "tls"
+CODE = Path(ENV.get("PRINTER_ACCESS_CODE_FILE", "/printer/code"))
+HOST = ENV.get("CLAWPRINT_HOST", "")
+PORT = int(ENV.get("PORT", "8443"))
+HOST_PORT = int(ENV.get("CLAWPRINT_PORT", "8443"))
+
+
+def stop(message):
+    sys.exit(message)
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def put(path, content):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+        f.write(content)
+    os.replace(f.name, path)
+
+
+def check_host():
+    try:
+        ip = ipaddress.IPv4Address(HOST)
+    except ValueError:
+        stop("Use the private IPv4 address of this Docker host.")
+    if not any(ip in ipaddress.ip_network(net) for net in
+               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8")):
+        stop("Choose a private LAN address. Never expose Clawprint directly to the internet.")
+    if not 1024 <= HOST_PORT <= 65535:
+        stop("Choose a port from 1024 to 65535.")
+
+
+def certificate():
+    check_host()
+    if not TLS.exists():
+        with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec",
+                            "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-sha256",
+                            "-subj", "/CN=Clawprint", "-days", "365",
+                            "-addext", f"subjectAltName=IP:{HOST}",
+                            "-addext", "basicConstraints=critical,CA:FALSE",
+                            "-addext", "keyUsage=critical,digitalSignature",
+                            "-addext", "extendedKeyUsage=serverAuth",
+                            "-keyout", f"{tmp}/server.key", "-out", f"{tmp}/server.pem"],
+                           check=True, stderr=subprocess.DEVNULL)
+            TLS.mkdir(mode=0o700)
+            for name in ("server.key", "server.pem"):
+                os.replace(Path(tmp) / name, TLS / name)
+    if not (TLS / "server.key").is_file() or not (TLS / "server.pem").is_file():
+        stop("Incomplete server identity. Restore the data volume or rotate its certificate.")
+
+
+def check_certificate():
+    with open(os.devnull, "w") as quiet:
+        cert = ["openssl", "x509", "-in", str(TLS / "server.pem"), "-noout"]
+        sans = subprocess.check_output(cert + ["-ext", "subjectAltName"], text=True)
+        if f"IP Address:{HOST}" not in [v.strip() for v in sans.splitlines()[1:]]:
+            stop("The host address changed. Run ./clawprint rotate before pairing.")
+        if subprocess.call(cert + ["-checkend", "0"], stdout=quiet):
+            stop("Certificate expired. Run ./clawprint rotate and pair again.")
+        if subprocess.call(cert + ["-checkend", "2592000"], stdout=quiet):
+            print("Certificate expires within 30 days. Plan ./clawprint rotate.", file=sys.stderr)
+
+
+def pin():
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert((TLS / "server.pem").read_text())).hexdigest()
+
+
+def connect():
+    # The local self-check must see exactly the leaf from this data volume.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    conn = http.client.HTTPSConnection("127.0.0.1", PORT, context=context, timeout=9)
+    conn.connect()
+    if hashlib.sha256(conn.sock.getpeercert(True)).hexdigest() != pin():
+        stop("This server certificate has changed. Restart the service.")
+    return conn
+
+
+def get(path, token=None):
+    conn = connect()
+    try:
+        conn.request("GET", path, headers={"Authorization": f"Bearer {token}"} if token else {})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise OSError(f"HTTP {response.status}")
+        return response.read(8 * 1024 * 1024)
+    finally:
+        conn.close()
+
+
+def invite(text_only):
+    check_host()
+    check_certificate()
+    get("/health")
+    PAIR.mkdir(mode=0o700, exist_ok=True)
+    with (PAIR / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for previous in PAIR.glob("invite-*"):
+            previous.unlink(missing_ok=True)
+        secret = secrets.token_hex(32)
+        url = base64.b64encode(f"https://{HOST}:{HOST_PORT}".encode()).decode()
+        payload = f"clawprint:v1:{url}:{pin()}:{secret}"
+        put(PAIR / ("invite-" + digest(secret)), str(int(time.time()) + 300))
+    if text_only:
+        sys.stdout.write(payload)
+    else:
+        print("Open Clawprint → Scan pairing code. Valid once for five minutes.", flush=True)
+        subprocess.run(["qrencode", "-t", "ANSIUTF8", "-m", "4", "-l", "M"],
+                       input=payload.encode(), check=True)
+        print("Keep this code private. Widen your terminal or run ./clawprint pair again if needed.")
+
+
+def devices(prefix=None):
+    paths = sorted(PAIR.glob("device-*"))
+    if prefix is None:
+        if not paths:
+            print("No paired devices yet.")
+        for file in paths:
+            stamp = int(file.read_text().split()[0])
+            print(file.name[7:19], dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat())
+        return
+    if not re.fullmatch("[0-9a-f]{12}", prefix):
+        stop("Use the 12-character ID from ./clawprint devices.")
+    matches = [f for f in paths if f.name[7:19] == prefix]
+    if len(matches) != 1:
+        stop("No unique device with that ID.")
+    matches[0].unlink()
+    print("Access revoked. A new code will be needed to pair again.")
+
+
+def diagnose(camera):
+    check_certificate()
+    get("/health")
+    print("HTTPS service OK • certificate pinned")
+    token = secrets.token_hex(32)
+    device = PAIR / ("device-" + digest(token))
+    try:
+        put(device, str(int(time.time())) + " " + digest(digest("clawprint-camera:" + token)[:32]))
+        state = json.loads(get("/v1/state", token))
+        features = state.get("serverFeatures", [])
+        print("Printer commands", "enabled" if "controls" in features else "disabled")
+        if not state.get("online"):
+            print("No recent printer status.")
+            for service, port in [("MQTT", 8883), ("Camera", 322)]:
+                try:
+                    with socket.create_connection((ENV["PRINTER_HOST"], port), timeout=3):
+                        print(service, "port reachable")
+                except OSError:
+                    print(service, "port unreachable")
+            stop("Check the printer IP, LAN access, serial, access code and network rules. Retry in a minute.")
+        units = state.get("printer", {}).get("ams", [])
+        print("Receiving reports •", len(units), "AMS unit(s)")
+        if camera:
+            if "camera" not in features or not get("/v1/snapshot.jpg", token).startswith(b"\xff\xd8"):
+                stop("No camera frame received. Check printer camera access.")
+            print("JPEG received • no image saved")
+    finally:
+        device.unlink(missing_ok=True)
+
+
+def main(args):
+    cmd = args[0] if args else "serve"
+    if cmd == "init":
+        check_host()
+        secret = sys.stdin.readline(129).strip()
+        if not re.fullmatch("[A-Za-z0-9]{8,32}", secret):
+            stop("Expected the alphanumeric LAN access code shown on the printer.")
+        put(CODE, secret)
+    elif cmd == "serve":
+        if ENV.get("CLAWPRINT_TLS"):
+            certificate()
+        if ENV.get("CLAWPRINT_PAIRING") == "1" and not ENV.get("CLAWPRINT_TLS"):
+            stop("Pairing requires TLS. Use the release Compose configuration.")
+        if not CODE.is_file():
+            stop("Run ./clawprint setup to configure LAN access.")
+        if ENV.get("CLAWPRINT_USAGE") == "1":
+            put(DATA / "request.json", "null")
+            subprocess.Popen([sys.executable, "/app/usage.py"])
+        os.execv("/app/clawprint-server", ["clawprint-server"])
+    elif cmd == "check-data":
+        os.execv("/app/clawprint-server", ["clawprint-server", "check-data"])
+    elif cmd == "health":
+        get("/health")
+    elif cmd == "pair":
+        invite("--text" in args)
+    elif cmd == "devices":
+        devices()
+    elif cmd == "revoke" and len(args) == 2:
+        devices(args[1])
+    elif cmd == "doctor":
+        diagnose("--camera" in args)
+    elif cmd == "rotate":
+        check_host()
+        if TLS.is_dir():
+            os.rename(TLS, DATA / ("previous-tls-" + secrets.token_hex(6)))
+        certificate()
+        for pattern in ("device-*", "invite-*"):
+            for path in PAIR.glob(pattern):
+                path.unlink(missing_ok=True)
+    else:
+        stop("Unknown operator command.")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (ValueError, OSError, subprocess.CalledProcessError, http.client.HTTPException):
+        stop("Clawprint could not complete this check. Check service health, configuration and volume permissions.")

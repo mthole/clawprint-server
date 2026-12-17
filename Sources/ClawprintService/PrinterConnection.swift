@@ -1,0 +1,140 @@
+import BambuKit
+import Foundation
+import Logging
+import MQTTNIO
+import NIOCore
+import NIOPosix
+import NIOSSL
+
+/// Keeps one MQTT connection to the printer for as long as `run()` runs: subscribes to its
+/// reports, asks for a whole report on connect and every `pushAllEvery`, and reconnects with
+/// backoff (1 s doubling to a minute) when the connection drops.
+///
+/// The printer's certificate is self-signed by Bambu, so it isn't checked; deploy only on
+/// a trusted printer network.
+public actor PrinterConnection {
+    private let config: Config
+    private let monitor: Monitor
+    private let logger: Logger
+    private var client: MQTTClient?
+    private var sequence = 0
+
+    public init(config: Config, monitor: Monitor, logger: Logger) {
+        self.config = config
+        self.monitor = monitor
+        self.logger = logger
+    }
+
+    var requestTopic: String { "device/\(config.printerSerial)/request" }
+    var reportTopic: String { "device/\(config.printerSerial)/report" }
+
+    public func run() async {
+        var backoff: Double = 1
+        while !Task.isCancelled {
+            let started = ContinuousClock.now
+            do {
+                try await session()
+            } catch is CancellationError {
+                break
+            } catch {
+                logger.warning("Printer disconnected. Check LAN access, IP and code if this persists.")
+            }
+            // A connection that lasted a while resets the backoff.
+            if ContinuousClock.now - started > .seconds(60) { backoff = 1 }
+            try? await Task.sleep(for: .seconds(backoff))
+            backoff = min(backoff * 2, 60)
+        }
+    }
+
+    /// Sends a command to the printer. Throws if not connected or the command is invalid.
+    public func send(_ command: PrinterCommand) async throws {
+        guard let client, client.isActive() else { throw NotConnected() }
+        sequence += 1
+        let payload = try command.payload(sequenceID: String(sequence))
+        let data = try JSONEncoder().encode(payload)
+        try await client.publish(to: requestTopic, payload: ByteBuffer(bytes: data), qos: .atMostOnce)
+    }
+
+    public struct NotConnected: Error {}
+    struct ConnectionClosed: Error {}
+    struct SubscriptionRefused: Error {}
+    struct PrinterSilent: Error {}
+
+    /// The publish listener isn't Sendable; it is only ever iterated by one task.
+    private struct ListenerBox: @unchecked Sendable { let listener: MQTTPublishListener }
+
+    private func session() async throws {
+        var tls = TLSConfiguration.makeClientConfiguration()
+        tls.certificateVerification = .none
+        let client = MQTTClient(
+            host: config.printerHost,
+            port: 8883,
+            identifier: "clawprint-\(UUID().uuidString.prefix(8))",
+            eventLoopGroupProvider: .shared(MultiThreadedEventLoopGroup.singleton),
+            logger: logger,
+            configuration: .init(
+                keepAliveInterval: .seconds(30),
+                connectTimeout: .seconds(10),
+                // Without this, a broker that never answers CONNECT or SUBSCRIBE hangs forever.
+                timeout: .seconds(15),
+                userName: "bblp",
+                password: config.accessCode,
+                useSSL: true,
+                tlsConfiguration: .niossl(tls),
+                // NIO won't send an IP address as the TLS server name; the printer's
+                // certificate is issued to its serial anyway.
+                sniServerName: config.printerSerial
+            )
+        )
+        defer {
+            self.client = nil
+            try? client.syncShutdownGracefully()
+        }
+        let box = ListenerBox(listener: client.createPublishListener())
+        try await client.connect(cleanSession: true)
+        self.client = client
+        let suback = try await client.subscribe(to: [MQTTSubscribeInfo(topicFilter: reportTopic, qos: .atMostOnce)])
+        guard suback.returnCodes.allSatisfy({ $0 != .failure }) else { throw SubscriptionRefused() }
+        logger.info("Connected to the printer.")
+        try await send(.pushAll)
+
+        let monitor = self.monitor, every = config.pushAllEvery, logger = self.logger
+        let connectedAt = Date()
+        // Either task ending (connection closed, a send failing, the printer gone quiet) ends
+        // the session; run() then reconnects.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                var reported = false
+                for await result in box.listener {
+                    let message = try result.get()
+                    let arrived = Date()
+                    await monitor.receive(Data(message.payload.readableBytesView), at: arrived)
+                    if !reported, let s = await monitor.snapshot {
+                        reported = true
+                        let layer = s.layer.map { l in "layer \(l)/\(s.totalLayers ?? 0)" } ?? "no layer"
+                        logger.info("printer is \(s.gcodeState), \(layer)")
+                    }
+                }
+                throw ConnectionClosed()
+            }
+            group.addTask { [weak self] in
+                // Ask for a whole report every `every`, and sooner when reports stop; if a
+                // minute and a half passes with none, the connection is open but dead.
+                var lastPushAll = Date()
+                while true {
+                    try await Task.sleep(for: .seconds(10))
+                    let now = Date()
+                    let last = max(await monitor.lastReportAt ?? connectedAt, connectedAt)
+                    let quiet = now.timeIntervalSince(last)
+                    if quiet > 90 { throw PrinterSilent() }
+                    if quiet > 30 || now.timeIntervalSince(lastPushAll) >= Double(every.components.seconds) {
+                        try await self?.send(.pushAll)
+                        lastPushAll = now
+                    }
+                }
+            }
+            try await group.next()
+            group.cancelAll()
+        }
+    }
+}

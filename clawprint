@@ -1,0 +1,188 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$0")"
+version=0.1.0
+release="https://github.com/mthole/clawprint-server/releases/download/v$version"
+export CLAWPRINT_IMAGE_TAG="$version"
+image="clawprint-server:$version"
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+    cat <<'HELP'
+Clawprint for H2C
+
+  ./clawprint setup               Configure a new server or change the printer code
+  ./clawprint doctor [--camera]   Check HTTPS, printer reports and optional still
+  ./clawprint pair                Show a one-time QR code
+  ./clawprint pair --text         Pipe a five-minute pairing code to a clipboard
+  ./clawprint devices             List paired device IDs and dates (UTC)
+  ./clawprint revoke ID           Disconnect one phone
+  ./clawprint controls on|off     Permit or block printer commands from paired phones
+  ./clawprint usage on|off        Allow local print file accounting via FTPS
+  ./clawprint start|stop|status   Manage the Docker containers
+  ./clawprint rotate              Replace the certificate and unpair all devices
+  ./clawprint build               Build from the full source checkout
+HELP
+}
+
+case "${1:-help}" in help|-h|--help) usage; exit 0;; esac
+command -v docker >/dev/null || fail "Install Docker Desktop for Mac or Docker Engine with the Compose plugin."
+docker compose version >/dev/null 2>&1 || fail "A recent Docker Compose plugin is required."
+arch=$(docker info --format '{{.Architecture}}' 2>/dev/null) || fail "Start Docker and check access with docker info."
+case "$arch" in
+    x86_64|amd64) arch=amd64;;
+    arm64|aarch64) arch=arm64;;
+    *) fail "This beta includes Linux amd64 and arm64 images.";;
+esac
+
+compose() { docker compose --env-file .env -f compose.yaml "$@"; }
+operator() { compose exec -T server /app/entrypoint "$@"; }
+validate_ip() {
+    printf '%s\n' "$1" | awk -F. '
+    NF!=4 { exit 1 }
+    { for (i=1;i<=4;i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i>255) exit 1 }
+    !($1==10 || ($1==192 && $2==168) || ($1==172 && $2>=16 && $2<=31) || ($1==100 && $2>=64 && $2<=127)) { exit 1 }' ||
+        fail "Enter a private IPv4 address on your LAN."
+}
+prepare_image() {
+    if docker image inspect "$image" >/dev/null 2>&1; then return; fi
+    [ -f SHA256SUMS ] || fail "Build the source with ./clawprint build or use the release installer."
+    name="clawprint-linux-$arch.tar.gz"
+    expected=$(awk -v name="$name" '$2==name {print $1}' SHA256SUMS)
+    [ "${#expected}" = 64 ] || fail "Missing image checksum."
+    tmp=$(mktemp -d)
+    trap 'rm -f "$tmp/image"; rmdir "$tmp"' EXIT
+    if [ -f "$name" ]; then cp "$name" "$tmp/image"
+    else
+        echo "Downloading the $arch server for Clawprint $version…"
+        curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 --progress-bar "$release/$name" -o "$tmp/image"
+    fi
+    if command -v sha256sum >/dev/null; then digest=$(sha256sum "$tmp/image")
+    else digest=$(shasum -a 256 "$tmp/image"); fi
+    [ "${digest%% *}" = "$expected" ] || fail "Incorrect server checksum. Download the installer again."
+    docker load --input "$tmp/image"
+    docker image inspect "$image" >/dev/null || fail "Unexpected image tag."
+    rm -f "$tmp/image"
+    rmdir "$tmp"
+    trap - EXIT
+}
+start() {
+    prepare_image
+    compose up --detach --wait --wait-timeout 90 --force-recreate
+    echo "Run ./clawprint doctor --camera to check the connection, then ./clawprint pair."
+}
+suggest_host() {
+    if command -v ipconfig >/dev/null && command -v route >/dev/null; then
+        nic=$(route -n get "$1" 2>/dev/null | awk '/interface:/ {print $2}')
+        ipconfig getifaddr "$nic" 2>/dev/null || :
+    elif command -v ip >/dev/null; then
+        ip route get "$1" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src") {print $(i+1); exit}}'
+    fi
+}
+confirm() {
+    printf '%s Type yes to continue. ' "$1"
+    read -r answer
+    [ "$answer" = yes ] || fail "No change made."
+}
+setup() {
+    if [ -e .env ]; then
+        confirm "This replaces the printer connection for this SAME printer, disables controls and usage, and keeps its history and devices."
+    fi
+    echo "Use values from your H2C. No Bambu account or Home Assistant required."
+    printf 'Printer IPv4 address > '
+    read -r printer
+    validate_ip "$printer"
+    guess=$(suggest_host "$printer")
+    printf 'Docker host IPv4 address [%s] > ' "$guess"
+    read -r server
+    server="${server:-$guess}"
+    validate_ip "$server"
+    [ "$server" != "$printer" ] || fail "Enter the address of this Mac or home server, separate from your printer."
+    printf 'Printer serial number > '
+    read -r serial
+    printf '%s\n' "$serial" | grep -Eq '^[A-Za-z0-9]{8,32}$' || fail "Check the printer serial."
+    if [ -f .env ]; then
+        grep -Fxq "PRINTER_SERIAL=$serial" .env || confirm "The serial changed. Continue only to correct a typo on the same printer. A different printer needs a separate project and volume."
+        if ! grep -Fxq "CLAWPRINT_HOST=$server" .env; then
+            echo "The host address changed. Run ./clawprint rotate after setup and pair again."
+        fi
+    fi
+    printf 'Printer display name [H2C] > '
+    read -r name
+    name="${name:-H2C}"
+    printf '%s\n' "$name" | LC_ALL=C grep -Eq '^[A-Za-z0-9 _.-]{1,40}$' || fail "Use letters, numbers, spaces, dashes, dots or underscores."
+    prepare_image
+    [ -t 0 ] || fail "Run setup interactively so the access code stays private."
+    printf 'LAN access code (hidden) > '
+    mode=$(stty -g)
+    trap 'stty "$mode"' EXIT
+    trap 'exit 130' INT TERM HUP
+    stty -echo
+    IFS= read -r access
+    stty "$mode"
+    trap - EXIT INT TERM HUP
+    echo
+    case "$access" in *[!A-Za-z0-9]*) fail "Use the alphanumeric LAN code on the printer.";; esac
+    [ "${#access}" -ge 8 ] && [ "${#access}" -le 32 ] || fail "Check the printer's LAN access code."
+    cat >.env.next <<EOF
+CLAWPRINT_HOST=$server
+CLAWPRINT_PORT=8443
+CLAWPRINT_CONTROLS=0
+CLAWPRINT_USAGE=0
+PRINTER_HOST=$printer
+PRINTER_SERIAL=$serial
+PRINTER_NAME=$name
+EOF
+    docker compose --env-file .env.next -f compose.yaml config --quiet
+    printf '%s\n' "$access" | docker compose --env-file .env.next -f compose.yaml run --rm --no-deps -T server init
+    unset access
+    mv .env.next .env
+    start
+}
+case "$1" in
+    setup) setup; exit;;
+    build) [ -f Dockerfile ] || fail "Download the source repository to build from source."
+        docker build -t "$image" .; exit;;
+esac
+[ -f .env ] || fail "Run ./clawprint setup first."
+case "$1" in
+    start) start;;
+    stop) compose down;;
+    status) compose ps --all;;
+    doctor)
+        case "${2:-}" in --camera) operator doctor --camera;; '') operator doctor;; *) usage; exit 2;; esac;;
+    pair)
+        case "${2:-}" in
+            --text) [ ! -t 1 ] || fail "Pipe this command into a trusted clipboard tool, e.g. ./clawprint pair --text | pbcopy"
+                operator pair --text;;
+            '') operator pair;;
+            *) usage; exit 2;;
+        esac;;
+    devices) operator devices;;
+    revoke) [ "$#" -eq 2 ] || fail "Specify one device ID from ./clawprint devices."
+        operator revoke "$2";;
+    controls|usage)
+        case "${2:-}" in on) value=1;; off) value=0;; *) usage; exit 2;; esac
+        if [ "$1" = controls ]; then
+            key=CLAWPRINT_CONTROLS
+            if [ "$value" = 1 ]; then
+                confirm "All paired phones will be able to control the printer, including stopping jobs and managing drying."
+            fi
+        else
+            key=CLAWPRINT_USAGE
+            if [ "$value" = 1 ]; then
+                confirm "Allow Clawprint to read matching local 3MF files from the printer for usage estimates. Enable deductions separately in the app."
+            fi
+        fi
+        sed "s/^$key=.*/$key=$value/" .env >.env.next
+        grep -Fxq "$key=$value" .env.next || fail "Check .env configuration."
+        mv .env.next .env
+        start;;
+    rotate)
+        confirm "This replaces the HTTPS identity, invalidates all codes and disconnects every paired phone."
+        compose down
+        compose run --rm --no-deps -T server rotate
+        start;;
+    *) usage; exit 2;;
+esac

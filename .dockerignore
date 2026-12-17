@@ -1,0 +1,11 @@
+**
+!Package.swift
+!Package.resolved
+!Sources/
+!Sources/**
+!Tests/
+!Tests/ClawprintServiceTests/
+!Tests/ClawprintServiceTests/**
+!LICENSE
+!packaging/
+!packaging/**

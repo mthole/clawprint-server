@@ -1,0 +1,114 @@
+"""Tiny synthetic H2C fixture. No real printer reports or network credentials."""
+import asyncio
+import json
+from pathlib import Path
+import ssl
+import struct
+import subprocess
+import tempfile
+
+SERIAL = "EXAMPLEH2C00001"
+TOPIC = f"device/{SERIAL}/report".encode()
+
+
+def spool(index, material, color, remaining):
+    return {"id": index, "tray_type": material, "tray_color": color, "remain": remaining,
+            "tray_info_idx": "GFL99", "tag_uid": "0"*16, "tray_uuid": "0"*32}
+
+
+def report():
+    return json.dumps({"print": {
+        "command": "push_status", "msg": 0, "gcode_state": "RUNNING",
+        "task_id": "42", "subtask_name": "Window planter", "plate_idx": 1, "mapping": [0],
+        "mc_percent": 46, "layer_num": 132, "total_layer_num": 273, "mc_remaining_time": 38,
+        "bed_temper": 55, "bed_target_temper": 55, "stg_cur": 0, "stat": "0",
+        "device": {"extruder": {"info": [{"id": 0, "temp": 210*65536 + 210, "snow": 0},
+                                          {"id": 1, "temp": 32, "snow": 65535}]}},
+        "ams": {"tray_exist_bits": "1000f", "tray_now": "0", "ams": [
+            {"id": 0, "humidity_raw": 17, "temp": 25, "tray": [
+                spool(0, "PLA", "0F9085FF", 65), spool(1, "PLA", "F1A43AFF", 21),
+                spool(2, "PLA", "DE5362FF", 92), spool(3, "PLA", "786047FF", -1)]},
+            {"id": 128, "humidity_raw": 12, "temp": 29, "tray": [
+                spool(0, "PETG", "DEE2E5FF", -1)]}]}}}).encode()
+
+
+def encode_size(n):
+    return bytes([n & 127]) if n < 128 else bytes([128 + (n & 127)]) + encode_size(n >> 7)
+
+
+async def reports(out):
+    while True:
+        data = struct.pack(">H", len(TOPIC)) + TOPIC + report()
+        out.write(b"\x30" + encode_size(len(data)) + data)
+        await out.drain()
+        await asyncio.sleep(2)
+
+
+async def mqtt(reader, writer):
+    job = None
+    try:
+        while True:
+            kind = (await reader.readexactly(1))[0] >> 4
+            size = 0
+            for i in range(4):
+                byte = (await reader.readexactly(1))[0]
+                size += (byte & 127) << (7*i)
+                if byte < 128:
+                    break
+            if size > 65536:
+                return
+            data = await reader.readexactly(size)
+            if kind == 1:
+                if not data.endswith(Path("/printer/code").read_bytes()):
+                    writer.write(b"\x20\x02\x00\x04")
+                    return
+                writer.write(b"\x20\x02\x00\x00")
+            elif kind == 8 and TOPIC in data and job is None:
+                writer.write(b"\x90\x03" + data[:2] + b"\x00")
+                job = asyncio.create_task(reports(writer))
+            elif kind == 12:
+                writer.write(b"\xd0\x00")
+            elif kind == 14:
+                return
+            elif kind == 3 and b"pushall" not in data:
+                print("Unexpected MQTT command", flush=True)
+                return
+            await writer.drain()
+    except (asyncio.IncompleteReadError, ConnectionError):
+        pass
+    finally:
+        if job:
+            job.cancel()
+        writer.close()
+
+
+async def copy(source, target):
+    try:
+        while data := await source.read(32768):
+            target.write(data)
+            await target.drain()
+    except ConnectionError:
+        pass
+    finally:
+        target.close()
+
+
+async def camera(reader, writer):
+    source, target = await asyncio.open_connection("127.0.0.1", 8554)
+    await asyncio.gather(copy(reader, target), copy(source, writer))
+
+
+async def main():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    with tempfile.TemporaryDirectory() as temp:
+        key, cert = temp+"/test.key", temp+"/test.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-days", "1", "-subj", "/CN=fixture", "-keyout", key, "-out", cert],
+                       check=True, stderr=subprocess.DEVNULL)
+        context.load_cert_chain(cert, key)
+    broker = await asyncio.start_server(mqtt, "0.0.0.0", 8883, ssl=context)
+    video = await asyncio.start_server(camera, "0.0.0.0", 322, ssl=context)
+    await asyncio.gather(broker.serve_forever(), video.serve_forever())
+
+
+asyncio.run(main())

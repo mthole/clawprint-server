@@ -1,0 +1,174 @@
+"""Optional offline accounting for new local H2C jobs.
+
+Read one unambiguous file over implicit FTPS. Never upload, delete or extract
+models. Refuse missing per-plate metadata, skipped objects, stale cache entries
+and uncertain tray assignments. The Swift ledger independently validates the
+answer against the job still running and manages settlement and deduplication.
+"""
+import datetime as dt
+import ftplib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import socket
+import ssl
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+MAX_MODEL = 64 * 1024 * 1024
+MAX_XML = 1024 * 1024
+META = "Metadata/slice_info.config"
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("Unverified estimate")
+
+
+def estimate(archive, request):
+    with zipfile.ZipFile(archive) as z:
+        require(len(z.infolist()) <= 4096 and z.namelist().count(META) == 1)
+        entry = z.getinfo(META)
+        require(0 < entry.file_size <= MAX_XML and
+                entry.compress_type in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED))
+        with z.open(entry) as f:
+            raw = f.read(MAX_XML + 1)
+    require(len(raw) <= MAX_XML and b"<!" not in raw and b"\0" not in raw)
+    root = ET.fromstring(raw.decode("utf-8-sig"))
+    plates = [p for p in root.findall("plate")
+              if [m.get("value") for m in p.findall("metadata") if m.get("key") == "index"]
+              == [str(request["plate"])]]
+    require(len(plates) == 1)
+    plate = plates[0]
+    require(all(el.get("skipped", "false") == "false" for el in plate.findall("object")))
+    weights = [float(m.attrib["value"]) for m in plate.findall("metadata") if m.get("key") == "weight"]
+    require(len(weights) == 1 and 0 < weights[0] <= 50000)
+    slots, seen, grams = request["slots"], set(), {}
+    for element in plate.findall("filament"):
+        index = int(element.attrib["id"]) - 1
+        used = float(element.attrib["used_g"])
+        require(index not in seen and math.isfinite(used) and used >= 0)
+        seen.add(index)
+        if used == 0:
+            continue
+        require(0 <= index < len(slots) and isinstance(slots[index], str))
+        bay = slots[index]
+        require(re.fullmatch(r"(?:[0-3]:[0-3]|(?:12[89]|13[0-5]):0)", bay))
+        grams[bay] = grams.get(bay, 0.0) + used
+    require(grams and abs(sum(grams.values()) - weights[0]) <= 0.1)
+    return {"request": request, "grams": grams, "total": weights[0], "at": int(time.time())}
+
+
+class PrinterFTP(ftplib.FTP_TLS):
+    """TLS before banner on port 990 and reuse the TLS session for passive data."""
+    def open_printer(self, host, password):
+        self.host = host
+        self.sock = socket.create_connection((host, 990), timeout=self.timeout)
+        self.af = self.sock.family
+        self.sock = self.context.wrap_socket(self.sock, server_hostname=host)
+        self.file = self.sock.makefile("r", encoding=self.encoding)
+        self.welcome = self.getresp()
+        self.login("bblp", password)
+        self.prot_p()
+        self.voidcmd("TYPE I")
+
+    def ntransfercmd(self, cmd, rest=None):
+        require(self._prot_p)
+        data, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+        return self.context.wrap_socket(data, server_hostname=self.host, session=self.sock.session), size
+
+
+def target(ftp, request):
+    job = request["job"]
+    require(0 < len(job.encode()) <= 200 and job not in (".", "..") and job == job.strip())
+    require(not re.search(r"[/\\\x00-\x1f\x7f*?\[\]]", job))
+    candidates = []
+    for suffix in (".gcode.3mf", ".3mf"):
+        path = "/cache/" + job + suffix
+        try:
+            size = ftp.size(path)
+        except ftplib.error_perm as error:
+            if str(error).startswith("550"):
+                continue
+            raise
+        require(size is not None and 0 < size <= MAX_MODEL)
+        stamp = ftp.sendcmd("MDTM " + path)
+        require(re.fullmatch(r"213 \d{14}(?:\.\d+)?", stamp))
+        when = dt.datetime.strptime(stamp[4:18], "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
+        require(request["start"] - 1800 <= when.timestamp() <= request["start"] + 120)
+        candidates.append((path, size, stamp))
+    require(len(candidates) == 1)
+    return candidates[0]
+
+
+def fetch(request):
+    # Like the printer's MQTT endpoint, this uses a printer-issued certificate.
+    # Use only on a trusted LAN. The camera and FTPS never leave that network.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    ftp = PrinterFTP(context=context, timeout=10)
+    try:
+        ftp.open_printer(os.environ["PRINTER_HOST"],
+                         Path(os.environ["PRINTER_ACCESS_CODE_FILE"]).read_text().strip())
+        path, size, stamp = target(ftp, request)
+        buffer = io.BytesIO()
+        deadline = time.monotonic() + 90
+
+        def chunk(data):
+            require(buffer.tell() + len(data) <= size and time.monotonic() < deadline)
+            buffer.write(data)
+
+        ftp.retrbinary("RETR " + path, chunk, blocksize=65536)
+        require(buffer.tell() == size and target(ftp, request) == (path, size, stamp))
+        return estimate(buffer, request)
+    finally:
+        ftp.close()
+
+
+def process(root, request):
+    result = fetch(request)
+    if request != json.loads((root / "request.json").read_text()):
+        return
+    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as file:
+        json.dump(result, file, allow_nan=False)
+    os.replace(file.name, root / "usage.json")
+
+
+def run():
+    root = Path(os.environ["CLAWPRINT_DATA"])
+    last, tries, next_try = None, 0, 0
+    while True:
+        time.sleep(5)
+        try:
+            request = json.loads((root / "request.json").read_text())
+            if not request:
+                continue
+            if request != last:
+                last, tries, next_try = request, 0, 0
+                if (root / "usage.json").is_file():
+                    try:
+                        if request == json.loads((root / "usage.json").read_text())["request"]:
+                            tries = 3
+                    except (OSError, ValueError, KeyError):
+                        pass
+            if tries >= 3 or time.monotonic() < next_try:
+                continue
+            tries += 1
+            next_try = time.monotonic() + 60
+            process(root, request)
+            tries = 3
+        except FileNotFoundError:
+            continue
+        except Exception:
+            # Never expose exception strings. They may contain paths or printer replies.
+            print("No verified print weight yet. No estimated usage was recorded.", flush=True)
+
+
+if __name__ == "__main__":
+    run()
