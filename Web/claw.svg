@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Clawprint">
+  <rect width="48" height="48" rx="13" fill="#15162e"/>
+  <path d="M11 36h25" fill="none" stroke="#ffb559" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M30 31h5a2.5 2.5 0 0 1 0 5" fill="none" stroke="#ffb559" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M13 9a13 13 0 0 0 3 19l4 4h5l3-4c4-5 3-13-2-17-1 4-2 7-5 9-1-6-4-9-8-11Z" fill="#ff624c"/>
+  <path d="M16 27h13l-4 5h-5Z" fill="#ff9b50"/>
+  <path d="M17 22c-3-3-4-6-3-8" fill="none" stroke="#ffa180" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

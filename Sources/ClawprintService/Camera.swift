@@ -9,10 +9,14 @@ import NIOCore
 public actor Camera {
     public let go2rtc: URL
     public let stream: String
+    nonisolated let video: LiveVideo
     private let directory: URL
     private let http: HTTPClient
+    private var decoding: Task<Data, Error>?
+    private var cached: (frame: Data, at: ContinuousClock.Instant)?
 
     public init(go2rtc: URL, stream: String = "printer", dataDirectory: URL, http: HTTPClient = noRedirectClient) throws {
+        self.video = LiveVideo(base: go2rtc, stream: stream, http: http)
         self.go2rtc = go2rtc
         self.stream = stream
         self.directory = dataDirectory.appendingPathComponent("snapshots", isDirectory: true)
@@ -24,6 +28,19 @@ public actor Camera {
     /// A current JPEG frame (about 2 s when the stream is cold), or an error after 6 s in all:
     /// an alert waits for it.
     public func frame() async throws -> Data {
+        // One cold start and JPEG conversion even when a dashboard, a phone
+        // and an event snapshot all arrive at the same time.
+        if let cached, cached.at.duration(to: .now) < .milliseconds(500) { return cached.frame }
+        if let decoding { return try await decoding.value }
+        let task = Task { try await self.decodeFrame() }
+        decoding = task
+        defer { decoding = nil }
+        let data = try await task.value
+        cached = (data, .now)
+        return data
+    }
+
+    private func decodeFrame() async throws -> Data {
         let url = go2rtc.appendingPathComponent("api/frame.jpeg").absoluteString + "?src=\(stream)"
         let http = self.http
         return try await withThrowingTaskGroup(of: Data.self) { group in

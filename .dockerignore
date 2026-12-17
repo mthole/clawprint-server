@@ -9,3 +9,8 @@
 !LICENSE
 !packaging/
 !packaging/**
+!Web/
+!Web/index.html
+!Web/monitor.css
+!Web/monitor.js
+!Web/claw.svg

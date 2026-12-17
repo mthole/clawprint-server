@@ -13,6 +13,10 @@ import NIOCore
 public struct HTTPAPI: Sendable {
     public var apiToken: String
     public var pairing: Pairing?
+    public var viewers: Viewers?
+    public var webDirectory: URL?
+    public var behindProxy = false
+    public var unitNames: [String:String] = [:]
     public var relay: NotificationRelay?
     public var name = "H2C"
     public var commandsEnabled = true
@@ -70,6 +74,7 @@ public struct HTTPAPI: Sendable {
         let router = Router(context: BasicRequestContext.self)
         let api = self
 
+        if let viewers { addViewerRoutes(router, viewers: viewers) }
         router.get("/health") { _, _ in "ok" }
 
         if let pairing {
@@ -262,23 +267,13 @@ public struct HTTPAPI: Sendable {
 
         // Camera: /camera/<key>/stream.m3u8, its HLS segments, and frame.jpeg, from go2rtc.
         router.get("camera/:key/**") { request, context in
-            guard let camera = api.camera else { return Response(status: .notFound) }
+            guard api.camera != nil else { return Response(status: .notFound) }
             let requested = try context.parameters.require("key")
             if let pairing = api.pairing {
                 guard await pairing.allowsCamera(requested) else { return Response(status: .unauthorized) }
             } else if !constantTimeEqual(requested, api.cameraKey) { return Response(status: .unauthorized) }
             let rest = context.parameters.getCatchAll().joined(separator: "/")
-            guard let (path, query) = Self.cameraUpstream(rest, query: request.uri.query, stream: camera.stream) else {
-                return Response(status: .notFound)
-            }
-            let upstream = HTTPClientRequest(url: camera.go2rtc.appendingPathComponent(path).absoluteString + query)
-            let response = try await noRedirectClient.execute(upstream, timeout: .seconds(30))
-            guard (200..<300).contains(response.status.code) else { return Response(status: .badGateway) }
-            var headers = HTTPFields()
-            if let type = response.headers.first(name: "content-type") { headers[.contentType] = type }
-            headers[.cacheControl] = "no-store"
-            return Response(status: .init(code: Int(response.status.code)), headers: headers,
-                            body: ResponseBody(asyncSequence: response.body))
+            return try await api.video(rest, query: request.uri.query)
         }
 
         return router
@@ -286,19 +281,6 @@ public struct HTTPAPI: Sendable {
 
     static func isToken(_ s: String) -> Bool { (32...200).contains(s.count) && s.allSatisfy(\.isHexDigit) }
 
-    /// The go2rtc path and query for a camera request, or nil for anything but the stream, a
-    /// frame and HLS's own files (go2rtc has other endpoints, its config among them).
-    static func cameraUpstream(_ rest: String, query: String?, stream: String) -> (path: String, query: String)? {
-        switch rest {
-        case "stream.m3u8": return ("api/stream.m3u8", "?src=\(stream)")
-        case "frame.jpeg": return ("api/frame.jpeg", "?src=\(stream)")
-        case "hls/playlist.m3u8", "hls/segment.ts", "hls/init.mp4", "hls/segment.m4s":
-            let q = query ?? ""
-            guard q.count <= 200, q.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "=&_-.".contains($0)) }) else { return nil }
-            return ("api/" + rest, q.isEmpty ? "" : "?" + q)
-        default: return nil
-        }
-    }
 }
 
 /// For go2rtc: never follows a redirect, and a stalled body times out.

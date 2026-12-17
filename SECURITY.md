@@ -11,7 +11,15 @@
 - The short-lived invitation and the device credentials are hashed on the server. The phone stores its credential and certificate fingerprint in Keychain. The camera uses a separate derived key. Treat camera URLs as credentials.
 - The printer access code is stored in the local `printer` Docker volume, separate from `.env`. It must be available to the relay at runtime. Docker administrators can read these volumes and processes. Restrict Docker access and protect backups.
 - The `data` volume stores the certificate and key, pairing hashes, filament state, local job metadata, events and event snapshots. Snapshot retention is approximately one day, with cleanup on use or restart. Event history and inventory persist. The optional FTPS worker keeps print archives in memory. No photos or credentials are bundled with the installer.
-- Rotate the one-year certificate before expiry or when changing the host address. `./clawprint rotate` replaces it and unpairs phones. Retired identity files remain in the protected data volume for operator recovery. Update the LAN code on the printer if it was disclosed, then run setup again.
+- Rotate the one-year certificate before expiry or when changing the host address. `./clawprint rotate` replaces it, unpairs phones and revokes browser and camera access. Retired identity files remain in the protected data volume for operator recovery. Update the LAN code on the printer if it was disclosed, then run setup again.
+
+## Viewer access
+
+- Browser codes work once for five minutes. Verify the server’s HTTPS certificate fingerprint against your terminal before entering a code. The browser receives a Secure, HttpOnly, SameSite=Strict cookie for up to 30 days. Users with access to that browser profile can see live video, the current job name, temperatures and spool details. Sign out when sharing a computer.
+- Each named camera account uses a random password with HTTP Basic authentication over HTTPS. The server stores a hash. The camera client needs the password, so protect that client and its configuration backups. Keep credentials out of URLs, logs and dashboards. A camera account can read video and stills only.
+- Some media clients don’t verify the server certificate on every video connection. In particular, Home Assistant’s Generic Camera can use different TLS settings for the still image and the stream. Use a trusted, isolated network. If you require verified server identity for a media client, confirm that its decoder validates the certificate before giving it credentials.
+- Use `./clawprint viewers` and `./clawprint viewers revoke ID` to disconnect a browser or camera account. The server rechecks access for each HLS request and each new segment of a continuous feed. A client can still display buffered video. Browser and camera credentials have no access to phone API operations, print controls, history or inventory edits.
+- Live video is buffered in memory. The browser loads its player from the local service. The server’s existing event snapshots are separate from the live feed.
 
 ## Optional notifications
 

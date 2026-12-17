@@ -140,12 +140,15 @@ import Testing
     }
 
     @Test func cameraRelayOnlyServesTheStream() {
-        #expect(HTTPAPI.cameraUpstream("stream.m3u8", query: "src=config", stream: "printer")! == ("api/stream.m3u8", "?src=printer"))
-        #expect(HTTPAPI.cameraUpstream("hls/segment.m4s", query: "id=Ab12&n=3", stream: "printer")! == ("api/hls/segment.m4s", "?id=Ab12&n=3"))
-        #expect(HTTPAPI.cameraUpstream("hls/../config", query: nil, stream: "printer") == nil)
-        #expect(HTTPAPI.cameraUpstream("hls/playlist.m3u8", query: "id=x/../../api/config", stream: "printer") == nil)
-        #expect(HTTPAPI.cameraUpstream("hls/playlist.m3u8", query: "id=x%2F", stream: "printer") == nil)
-        #expect(HTTPAPI.cameraUpstream("api/config", query: nil, stream: "printer") == nil)
+        let id = UUID().uuidString
+        #expect(VideoResource("stream.m3u8",query:"src=config") == .master)
+        #expect(VideoResource("hls/segment.ts",query:"id=\(id)&n=3") == .part(id,3))
+        #expect(VideoResource("hls/playlist.m3u8",query:"id=\(id)") == .playlist(id))
+        #expect(VideoResource("hls/../config",query:nil) == nil)
+        #expect(VideoResource("hls/playlist.m3u8",query:"id=x/../../api/config") == nil)
+        #expect(VideoResource("hls/playlist.m3u8",query:"id=x%2F") == nil)
+        #expect(VideoResource("hls/segment.ts",query:"id=\(id)&n=3&src=other") == nil)
+        #expect(VideoResource("api/config",query:nil) == nil)
     }
 
     @Test func snapshotIDsCantEscape() {

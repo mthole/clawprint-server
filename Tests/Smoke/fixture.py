@@ -13,7 +13,7 @@ TOPIC = f"device/{SERIAL}/report".encode()
 
 def spool(index, material, color, remaining):
     return {"id": index, "tray_type": material, "tray_color": color, "remain": remaining,
-            "tray_info_idx": "GFL99", "tag_uid": "0"*16, "tray_uuid": "0"*32}
+            "tray_info_idx": "GFL99" if material == "PLA" else "GFG99", "tag_uid": "0"*16, "tray_uuid": "0"*32}
 
 
 def report():
@@ -22,7 +22,7 @@ def report():
         "task_id": "42", "subtask_name": "Window planter", "plate_idx": 1, "mapping": [0],
         "mc_percent": 46, "layer_num": 132, "total_layer_num": 273, "mc_remaining_time": 38,
         "bed_temper": 55, "bed_target_temper": 55, "stg_cur": 0, "stat": "0",
-        "device": {"extruder": {"info": [{"id": 0, "temp": 210*65536 + 210, "snow": 0},
+        "spd_lvl": 2, "device": {"ctc": {"info":{"temp": 31}}, "extruder": {"state":0, "info": [{"id": 0, "temp": 210*65536 + 210, "snow": 0},
                                           {"id": 1, "temp": 32, "snow": 65535}]}},
         "ams": {"tray_exist_bits": "1000f", "tray_now": "0", "ams": [
             {"id": 0, "humidity_raw": 17, "temp": 25, "tray": [
@@ -93,9 +93,29 @@ async def copy(source, target):
         target.close()
 
 
+# Measure connections at the synthetic printer, independent of go2rtc's accounting.
+active = peak = opened = 0
+
+
+def report_connections():
+    pending = Path("/tmp/connection-counts.next")
+    pending.write_text(f"{active} {peak} {opened}")
+    pending.replace("/tmp/connection-counts")
+
+
 async def camera(reader, writer):
-    source, target = await asyncio.open_connection("127.0.0.1", 8554)
-    await asyncio.gather(copy(reader, target), copy(source, writer))
+    global active, peak, opened
+    active += 1
+    peak = max(active, peak)
+    opened += 1
+    report_connections()
+    try:
+        source, target = await asyncio.open_connection("127.0.0.1", 8554)
+        await asyncio.gather(copy(reader, target), copy(source, writer))
+    finally:
+        active -= 1
+        report_connections()
+
 
 
 async def main():

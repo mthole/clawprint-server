@@ -1,16 +1,25 @@
 # Local deployment
 
 ```text
-iPhone ── HTTPS :8443 ── Clawprint ────────── MQTT/TLS :8883 ── H2C
-                         │       └───────── FTPS :990 (opt-in)
-                         └── 127.0.0.1:1984 ── go2rtc ── RTSPS :322
+iPhone ────────────┐
+Web dashboard ─────┼─ HTTPS :8443 ─ Clawprint ── MQTT/TLS :8883 ── H2C
+Home Assistant ────┘                │    └────── FTPS :990 (opt-in)
+(camera only)                       └─ loopback ─ go2rtc ─ RTSPS :322
 ```
 
-The Swift service is the only published container. The camera relay shares its network namespace and listens on loopback. Clawprint exposes a restricted list of HLS resources and JPEG frames. The general go2rtc API and RTSP re-serving stay private.
+On Linux amd64 and arm64, the Swift service publishes the single HTTPS port. The camera container shares the service’s network namespace and listens on loopback. The go2rtc API and RTSP re-serving stay private.
+
+## Shared video
+
+All Clawprint clients use the same named go2rtc source. It opens one RTSPS connection on demand. One reader drains the H.264 transport stream into a bounded memory buffer, splits at keyframes and uses presentation timestamps for duration. The phone and web dashboard receive relative HLS playlists with the same immutable media segments. One slow browser or a retry can’t drain another viewer’s data. Each request is authorized independently. Home Assistant can consume the same bytes as a continuous MPEG-TS response over HTTPS. Still requests share a short-lived frame cache.
+
+The reader winds down after eight seconds without viewers. The sidecar then releases the printer camera when its consumers are gone. A preloaded Home Assistant camera, a thumbnail refresh or a still for an event can also open the camera. Other software pointed directly at the H2C still makes its own connections.
 
 ## Interfaces
 
 - `GET /health` reports process health. Use `./clawprint doctor` to confirm the printer is reporting.
+- `GET /` serves local monitor assets. `POST /watch/login` consumes a one-use browser code. `GET /watch/status` and `GET /watch/camera/…` require that browser’s cookie. `POST /watch/logout` revokes it. The status response includes the current job name and AMS data and omits phone credentials, event history, internal print IDs and file paths.
+- Basic authentication on `/live/stream.ts`, `/live/frame.jpeg` and `/live/stream.m3u8` is scoped to named camera accounts. Continuous MPEG-TS works with decoders that lose request options between HLS playlists.
 - `POST /pair` exchanges a short-lived invitation for one phone credential. Authenticate the certificate from the local code before exchanging anything. Redirects must be refused.
 - Authenticated `/v1/state`, `/v1/events` and `/v1/snapshot.jpg` supply the dashboard. A camera-only key is scoped to that phone. `DELETE /v1/pairing` revokes the caller.
 - `POST /v1/filament` applies revision-checked inventory edits. `POST /v1/commands` also requires explicit operator opt-in and a fresh report. A command acknowledgement confirms dispatch. Check subsequent printer status for the physical result.
@@ -26,13 +35,13 @@ Host controls and automatic drying are separate. The local policy requires a ful
 
 ## Home Assistant
 
-The distributed install does not poll a Home Assistant API or need HA helpers, MQTT mirroring, add-ons or credentials. Home Assistant can keep its own dashboard for household graphs. Designate a single owner for automatic drying and balance deductions. Duplicate writers can start heat or double-count usage.
+Home Assistant connects as a [camera-only viewer](QUICKSTART.md#home-assistant) alongside your existing sensors, graphs and automations. The standalone installer reads its own printer reports directly. Designate a single owner for automatic drying and balance deductions. Duplicate writers can start heat or double-count usage.
 
 The source retains a file bridge and optional push implementation for existing operators with their own infrastructure. The standalone Compose project uses separate volumes, refuses existing bridge data and never asks for Apple signing keys. The hosted option uses a separate, opt-in protocol.
 
 ## Notifications
 
-Build 4 and server 0.2.1 agree on the beta host. The server advertises `notificationRelay:clawprint-push.crashprone.com` in its features. The iPhone checks the whole value against its own fixed host. It never takes a registration URL from the LAN. If the versions disagree, local features remain available. Update both clients to enable alerts.
+Build 4 and server 0.2.1 or later agree on the beta host. The server advertises `notificationRelay:clawprint-push.crashprone.com` in its features. The iPhone checks the whole value against its own fixed host. It never takes a registration URL from the LAN. If the versions disagree, local features remain available. Update both clients to enable alerts.
 
 1. The paired iPhone asks its local server for `GET /v1/relay`. It verifies the public Ed25519 route derived from that pairing and asks the user for permission. A server with `CLAWPRINT_RELAY=0` in its environment omits the entire interface.
 2. The official app signs a one-time challenge with Apple App Attest and registers the route and its APNs targets with the hosted service over HTTPS. The home server never receives the Apple device token.

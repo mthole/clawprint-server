@@ -1,0 +1,61 @@
+import Crypto
+import Foundation
+
+/// Web sessions and camera-only accounts never enter the phone pairing store.
+/// A fresh lookup on every request makes removal effective for the next HLS segment.
+public actor Viewers {
+    public static let lifetime = 30 * 86400
+    private let folder: URL
+
+    public init(directory: URL) throws {
+        folder = directory.appendingPathComponent("viewers", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                               attributes: [.posixPermissions: 0o700])
+    }
+
+    private func validUntil(_ file: URL, at now: Date, limit: Int) -> Bool {
+        guard let text = try? String(contentsOf: file, encoding: .utf8),
+              let end = Int(text) else { return false }
+        let remaining = Double(end) - now.timeIntervalSince1970
+        return remaining > 0 && remaining <= Double(limit)
+    }
+
+    /// The operator generates 12 random base-32 characters (60 bits) for one login.
+    func redeem(_ input: String, at now: Date = .now) throws -> String? {
+        guard input.utf8.count <= 32, input.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let code = input.uppercased().filter { $0 != "-" && $0 != " " }
+        guard code.count == 12, code.allSatisfy({ "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains($0) }) else { return nil }
+        let invite = folder.appendingPathComponent("invite-" + Pairing.digest(code))
+        guard validUntil(invite, at: now, limit: 301) else { return nil }
+        try FileManager.default.removeItem(at: invite)
+        let token = SymmetricKey(size: .bits256).withUnsafeBytes { $0.map { String(format: "%02x", $0) }.joined() }
+        let record = folder.appendingPathComponent("web-" + Pairing.digest(token))
+        try Data(String(Int(now.timeIntervalSince1970) + Self.lifetime).utf8).write(to: record, options: .atomic)
+        return token
+    }
+
+    func allowsWeb(_ token: String, at now: Date = .now) -> Bool {
+        guard Pairing.valid(token) else { return false }
+        return validUntil(folder.appendingPathComponent("web-" + Pairing.digest(token)), at: now, limit: Self.lifetime)
+    }
+
+    func signOut(_ token: String) throws {
+        guard Pairing.valid(token) else { return }
+        let file = folder.appendingPathComponent("web-" + Pairing.digest(token))
+        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+    }
+
+    func allowsCamera(_ authorization: String) -> Bool {
+        guard authorization.utf8.count <= 160, authorization.prefix(6).lowercased() == "basic ",
+              let raw = Data(base64Encoded: String(authorization.dropFirst(6))),
+              let pair = String(data: raw, encoding: .ascii), let divider = pair.firstIndex(of: ":") else { return false }
+        let name = String(pair[..<divider])
+        let password = String(pair[pair.index(after: divider)...])
+        guard (1...32).contains(name.utf8.count), name.first?.isLetter == true,
+              name.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }),
+              Pairing.valid(password),
+              let saved = try? String(contentsOf: folder.appendingPathComponent("camera-" + name), encoding: .utf8)
+        else { return false }
+        return constantTimeEqual(saved, Pairing.digest(password))
+    }
+}

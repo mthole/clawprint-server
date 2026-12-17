@@ -22,6 +22,7 @@ os.umask(0o077)
 ENV = os.environ
 DATA = Path(ENV.get("CLAWPRINT_DATA", "/data"))
 PAIR = DATA / "pairing"
+VIEW = DATA / "viewers"
 TLS = DATA / "tls"
 CODE = Path(ENV.get("PRINTER_ACCESS_CODE_FILE", "/printer/code"))
 HOST = ENV.get("CLAWPRINT_HOST", "")
@@ -155,6 +156,86 @@ def devices(prefix=None):
     print("Access revoked. A new code will be needed to pair again.")
 
 
+def viewer_url():
+    if ENV.get("CLAWPRINT_PROXY") == "1":
+        url = ENV.get("CLAWPRINT_PUBLIC_URL", "")
+        if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(:[0-9]+)?", url):
+            stop("Configure the HTTPS origin with CLAWPRINT_PUBLIC_URL.")
+        return url
+    check_host()
+    check_certificate()
+    get("/health")
+    return f"https://{HOST}:{HOST_PORT}"
+
+
+def viewer_command(args):
+    VIEW.mkdir(mode=0o700, exist_ok=True)
+    now = int(time.time())
+    with (VIEW / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        records = {}
+        for file in sorted(VIEW.glob("web-*")):
+            try:
+                end = int(file.read_text())
+            except FileNotFoundError:
+                continue
+            if end <= now:
+                file.unlink(missing_ok=True)
+            else:
+                date = dt.datetime.fromtimestamp(end, dt.timezone.utc)
+                records["web-" + file.name[4:16]] = (file, "Browser until " + date.isoformat())
+        for file in sorted(VIEW.glob("camera-*")):
+            records[file.name] = (file, "Camera only")
+        if args == ["viewers"]:
+            if not records:
+                print("No browser or camera viewers yet.")
+            for name, (_, label) in records.items():
+                print(name, label)
+            return
+        if args[:2] == ["viewers", "revoke"] and len(args) == 3:
+            if args[2] not in records:
+                stop("Choose an ID from ./clawprint viewers.")
+            records[args[2]][0].unlink(missing_ok=True)
+            print("Viewer revoked.")
+            return
+        url = viewer_url()
+        if args in (["web"], ["web", "--code"]):
+            code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
+            for old in VIEW.glob("invite-*"):
+                old.unlink(missing_ok=True)
+            put(VIEW / ("invite-" + digest(code)), str(now + 300))
+            if len(args) == 2:
+                sys.stdout.write(code)
+                return
+            print("Open", url + "/")
+            if ENV.get("CLAWPRINT_PROXY") != "1":
+                print("Check the server certificate SHA-256 fingerprint", pin())
+            print("Browser code", "-".join(code[i:i+4] for i in range(0, 12, 4)))
+            print("Use once within five minutes. This browser can view the printer for 30 days.")
+            return
+        if args[0] == "camera" and (len(args) == 2 or (len(args) == 3 and args[2] == "--password")):
+            name = args[1]
+            if not re.fullmatch("[a-z][a-z0-9-]{0,31}", name):
+                stop("Start with a lowercase letter. Use up to 32 lowercase letters, digits or hyphens.")
+            if "camera-" + name in records:
+                stop("This viewer already exists. Pick another name or revoke the old one first.")
+            password = secrets.token_hex(32)
+            put(VIEW / ("camera-" + name), digest(password))
+            if len(args) == 3:
+                sys.stdout.write(password)
+                return
+            print("Stream source   ", url + "/live/stream.ts")
+            print("Still image     ", url + "/live/frame.jpeg")
+            print("Authentication   Basic")
+            print("Username        ", name)
+            print("Password        ", password)
+            if ENV.get("CLAWPRINT_PROXY") != "1":
+                print("Check the server certificate SHA-256 fingerprint", pin())
+            print("Save this password in the viewer now. Only its hash is retained here.")
+            return
+        stop("Use web, camera NAME, viewers or viewers revoke ID.")
+
+
 def diagnose(camera):
     check_certificate()
     get("/health")
@@ -168,7 +249,7 @@ def diagnose(camera):
         print("Printer commands", "enabled" if "controls" in features else "disabled")
         if not state.get("online"):
             print("No recent printer status.")
-            for service, port in [("MQTT", 8883), ("Camera", 322)]:
+            for service, port in [("MQTT", 8883)]:
                 try:
                     with socket.create_connection((ENV["PRINTER_HOST"], port), timeout=3):
                         print(service, "port reachable")
@@ -210,6 +291,8 @@ def main(args):
         get("/health")
     elif cmd == "pair":
         invite("--text" in args)
+    elif cmd in ("web", "camera", "viewers"):
+        viewer_command(args)
     elif cmd == "devices":
         devices()
     elif cmd == "revoke" and len(args) == 2:
@@ -221,6 +304,9 @@ def main(args):
         if TLS.is_dir():
             os.rename(TLS, DATA / ("previous-tls-" + secrets.token_hex(6)))
         certificate()
+        for pattern in ("invite-*", "web-*", "camera-*"):
+            for path in VIEW.glob(pattern):
+                path.unlink(missing_ok=True)
         for pattern in ("device-*", "invite-*"):
             for path in PAIR.glob(pattern):
                 path.unlink(missing_ok=True)

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 608 240" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="395" viewBox="0 0 608 316" role="img" aria-labelledby="title desc">
   <title id="title">How Clawprint connects to your H2C</title>
-  <desc id="desc">At home, the Mac or Linux server reads H2C status, AMS data and video. The iPhone connects to it over Wi-Fi. An optional second path sends print events through the Clawprint relay and Apple to the same phone.</desc>
+  <desc id="desc">At home, Clawprint on Linux reads H2C and AMS reports and shares one video feed with iPhone, browser and Home Assistant viewers. An optional second path sends print events through the Clawprint relay and Apple to the same phone.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-anchor: middle; font-size: 22px; font-weight: 600; fill: #192e41 }
     .link { stroke: #156b76; stroke-width: 3; fill: none }
@@ -9,7 +9,7 @@
     .remote { fill: #97391c; font-size: 21px }
     .outline { stroke: #192e41; stroke-width: 3; fill: #fff }
   </style>
-  <rect width="608" height="240" rx="15" fill="#f1f6f8"/>
+  <rect width="608" height="316" rx="15" fill="#f1f6f8"/>
   <g stroke-linecap="round" stroke-linejoin="round">
     <!-- H2C and four AMS bays -->
     <g transform="translate(52 18)">
@@ -46,14 +46,23 @@
     <text x="91" y="136">H2C + AMS</text>
     <text x="304" y="136">Clawprint Server</text>
     <text x="519" y="136">iPhone</text>
+    <!-- Local clients share one camera source -->
+    <path d="M302 148v35m0 0H219l8-8m-8 8 8 8m75-8h87l-8-8m8 8-8 8" class="link"/>
+    <rect x="17" y="159" width="191" height="48" rx="11" fill="#d6eceb"/>
+    <path d="M36 170h32v24H36zM37 178h30M42 174h1M47 174h1" stroke-width="2" stroke="#156b76" fill="none"/>
+    <text x="136" y="190" class="network">Browser</text>
+    <rect x="398" y="159" width="180" height="48" rx="11" fill="#d6eceb"/>
+    <text x="488" y="190" class="network">Home Assistant</text>
+    <g transform="translate(0 76)">
     <!-- The dashed path is opt-in delivery. There is no public route to the printer. -->
     <rect x="14" y="165" width="580" height="61" rx="11" fill="#ffeadf"/>
-    <path d="M304 147v24m56 25h103m56-19v-28" stroke-dasharray="5 6" class="push"/>
-    <path d="M296 165l8 8 8-8M455 188l8 8-8 8M511 157l8-9 8 9" class="push"/>
+    <path d="M302 114v57m58 25h103M519 177v-18h73V-8h-37" stroke-dasharray="5 6" class="push"/>
+    <path d="M294 165l8 8 8-8M455 188l8 8-8 8M564 -16l-9 8 9 8" class="push"/>
     <path d="M37 205h25c-4-5-4-7-4-15a9 9 0 0 0-18 0c0 8 0 10-3 15m9 5q3 4 6 0" class="push"/>
     <text x="145" y="203" class="remote">Optional alerts</text>
     <path d="M230 180v31" stroke="#e9b19f" stroke-width="2"/>
     <text x="304" y="203" class="remote">Relay</text>
     <text x="519" y="203" class="remote">Apple</text>
+    </g>
   </g>
 </svg>

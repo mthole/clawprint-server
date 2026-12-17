@@ -102,6 +102,7 @@ let pushes: PushCoordinator? = paired ? nil : try config.apns.map {
 if pushes == nil { logger.info("Local mode. Events are available in the app.") }
 let connection = PrinterConnection(config: config, monitor: monitor, logger: logger)
 let camera = try config.go2rtc.map { try Camera(go2rtc: $0, dataDirectory: config.dataDirectory) }
+let viewers = try Viewers(directory: config.dataDirectory)
 let registry = paired ? try Pairing(directory: config.dataDirectory) : nil
 let relay: NotificationRelay? = paired && environment["CLAWPRINT_RELAY"] != "0"
     ? try NotificationRelay(directory: config.dataDirectory) : nil
@@ -109,6 +110,12 @@ let api = (paired ? "" : config.apiToken).map {
     var endpoint = HTTPAPI(apiToken: $0, monitor: monitor, store: store, camera: camera, eventLog: log, filament: filament,
             sendCommand: { command in try await connection.send(command) },
             onRegister: { device in await pushes?.registered(device) })
+    endpoint.viewers = viewers
+    endpoint.webDirectory = URL(fileURLWithPath: environment["CLAWPRINT_WEB"] ?? "/app/web", isDirectory: true)
+    endpoint.behindProxy = tlsDirectory == nil
+    if let labels = environment["CLAWPRINT_AMS_LABELS"] {
+        endpoint.unitNames = (try? JSONDecoder().decode([String:String].self, from: Data(labels.utf8))) ?? [:]
+    }
     endpoint.pairing = registry
     endpoint.relay = relay
     endpoint.pushesEnabled = pushes != nil && !paired

@@ -14,6 +14,11 @@ RUN swift build -j 3 -c release --static-swift-stdlib --disable-automatic-resolu
         \( -iname 'license*' -o -iname 'notice*' -o -iname 'copying*' \) \
         -exec cp --parents {} /out/licenses/ \;
 
+# Fetch the pinned browser player at build time only. No CDN traffic from a LAN viewer.
+FROM ubuntu:noble AS hls
+ADD --checksum=sha256:abcddc768851c45d70afb3edade9b3e5a2307e2d8380232446b0d51073e1a14e https://registry.npmjs.org/hls.js/-/hls.js-1.7.5.tgz /hls.tgz
+RUN tar -xzf /hls.tgz package/dist/hls.light.min.js package/LICENSE
+
 FROM ubuntu:noble AS runtime
 LABEL org.opencontainers.image.source="https://github.com/mthole/clawprint-server"
 WORKDIR /app
@@ -23,6 +28,9 @@ COPY --from=build /out/ /app/
 COPY --chmod=755 packaging/entrypoint /app/entrypoint
 COPY packaging/*.py /app/
 COPY LICENSE /app/
+COPY --from=hls /package/LICENSE /app/licenses/hls.js/LICENSE
+COPY --from=hls /package/dist/hls.light.min.js /app/web/hls.light.min.js
+COPY Web/index.html Web/monitor.css Web/monitor.js Web/claw.svg /app/web/
 USER 1000:1000
 ENV CLAWPRINT_DATA=/data PORT=8443 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8443

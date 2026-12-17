@@ -1,4 +1,4 @@
-"""Create reproducible portable bundles from two tested docker-save archives.
+"""Create one reproducible Linux installer from two tested docker-save archives.
 
 Run from a clean release checkout with gzip-compressed image archives in dist/.
 The installer only contains this allowlist and the two image checksums.
@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 import re
 import tarfile
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -49,14 +48,7 @@ def build():
     images = [check_image(cpu) for cpu in ("amd64", "arm64")]
     members = {name: (ROOT / name).read_bytes() for name in FILES}
     members["SHA256SUMS"] = "".join(map(checksum, images)).encode()
-    zip_path = DIST / (NAME + ".zip")
     tar_path = DIST / (NAME + ".tar.gz")
-    with zipfile.ZipFile(zip_path, "w") as z:
-        for name, data in members.items():
-            entry = zipfile.ZipInfo(f"{NAME}/{name}")
-            entry.create_system = 3
-            entry.external_attr = (0o100755 if name == "clawprint" else 0o100644) << 16
-            z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
     with tar_path.open("wb") as f, gzip.GzipFile(fileobj=f, mode="wb", mtime=0, filename="") as gz:
         with tarfile.open(mode="w|", fileobj=gz) as t:
             for name, data in members.items():
@@ -64,14 +56,16 @@ def build():
                 info.mode = 0o755 if name == "clawprint" else 0o644
                 info.size = len(data)
                 t.addfile(info, io.BytesIO(data))
-    with zipfile.ZipFile(zip_path) as z, tarfile.open(tar_path) as t:
-        if sorted(z.namelist()) != sorted(t.getnames()) or len(z.namelist()) != len(members):
-            raise ValueError("Bundle manifests differ")
+    with tarfile.open(tar_path) as t:
+        if sorted(t.getnames()) != sorted(f"{NAME}/{name}" for name in members):
+            raise ValueError("Installer manifest differs from allowlist")
         for name, data in members.items():
-            item = f"{NAME}/{name}"
-            if z.read(item) != data or t.extractfile(item).read() != data:
+            item = t.getmember(f"{NAME}/{name}")
+            if not item.isfile() or item.mode != (0o755 if name == "clawprint" else 0o644):
+                raise ValueError("Unexpected installer file type or permissions")
+            if t.extractfile(item).read() != data:
                 raise ValueError("Bundle payload differs from source")
-    (DIST / "SHA256SUMS").write_text("".join(map(checksum, [zip_path, tar_path] + images)))
+    (DIST / "SHA256SUMS").write_text("".join(map(checksum, [tar_path] + images)))
     print(f"Verified {len(members)} installer files and both Linux architectures.")
 
 
