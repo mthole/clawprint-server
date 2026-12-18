@@ -20,7 +20,7 @@ struct RelayEnvelope: Codable, Sendable {
 /// A deliberately small allowlist. Never serialize a printer report, an event's
 /// free-form text, a filename, a camera link, a command, or any LAN credential.
 struct RelayMessage: Codable, Sendable {
-  let kind: String
+  var kind: String
   var id = UUID()
   var at = Int(Date.now.timeIntervalSince1970)
   var eventID: UUID?
@@ -107,6 +107,8 @@ public actor NotificationRelay {
 
   private struct State: Codable {
     var subscriptions: [String: Subscription] = [:]
+    // Local to a pairing, independent of consent and the current activity channel.
+    var options: [String: AlertOptions]?
     var planner = ActivityPlanner()
     var run: UUID?
     var began: Date?
@@ -189,6 +191,21 @@ public actor NotificationRelay {
     return Settings(route: try route(device), enabled: state.subscriptions[device] != nil)
   }
 
+  func notificationOptions(for token: String, updating options: AlertOptions?) throws -> AlertOptions {
+    let device = Pairing.digest(token)
+    guard paired(device) else { throw RelayFailure.disabled }
+    guard let options else { return state.options?[device] ?? AlertOptions() }
+    let previous = state.options
+    var next = previous ?? [:]
+    next[device] = options
+    state.options = next
+    do { try persist() } catch {
+      state.options = previous
+      throw error
+    }
+    return options
+  }
+
   func enable(_ token: String) async throws {
     let device = Pairing.digest(token)
     guard paired(device) else { throw RelayFailure.disabled }
@@ -196,7 +213,7 @@ public actor NotificationRelay {
     guard paired(device) else { throw RelayFailure.disabled }
     if state.subscriptions.isEmpty {
       // A different job might have started while every phone was opted out.
-      state = State()
+      state = State(options: state.options)
       reconciled = false
     }
     let previous = state.subscriptions[device]
@@ -209,8 +226,10 @@ public actor NotificationRelay {
 
   func disable(_ token: String) async throws {
     let device = Pairing.digest(token)
-    guard state.subscriptions.removeValue(forKey: device) != nil else { return }
+    let subscribed = state.subscriptions.removeValue(forKey: device) != nil
+    if !paired(device) { state.options?[device] = nil }
     try persist()
+    guard subscribed else { return }
     _ = try? await send(.init(kind: "revoke"), to: device)
   }
 
@@ -234,7 +253,9 @@ public actor NotificationRelay {
   private func prune() async {
     // Operator revocation and TLS rotation remove files out-of-process.
     let stale = state.subscriptions.keys.filter { !paired($0) }
-    guard !stale.isEmpty else { return }
+    let orphaned = state.options?.keys.filter { !paired($0) } ?? []
+    guard !stale.isEmpty || !orphaned.isEmpty else { return }
+    for id in orphaned { state.options?[id] = nil }
     for id in stale { state.subscriptions.removeValue(forKey: id) }
     save()
     for id in stale { _ = try? await send(.init(kind: "revoke"), to: id) }
@@ -263,11 +284,22 @@ public actor NotificationRelay {
     throw RelayFailure.unavailable
   }
 
-  private func dispatch(_ message: RelayMessage, to selection: Set<String>? = nil) async {
+  private func dispatch(
+    _ message: RelayMessage, topic: AlertTopic? = nil, to selection: Set<String>? = nil
+  ) async {
     let ids = selection ?? Set(state.subscriptions.keys)
     await withTaskGroup(of: (String, RelayReceipt?).self) { group in
       for device in ids {
-        group.addTask { (device, try? await self.send(message, to: device)) }
+        var packet = message
+        if let topic, state.options?[device]?.allows(topic) == false {
+          // The ordinary push is muted. Send only a necessary Live Activity change,
+          // with no event identifier or alert topic, to this phone.
+          guard message.activity != nil else { continue }
+          packet.kind = "progress"
+          packet.eventID = nil
+          packet.id = UUID()
+        }
+        group.addTask { [packet] in (device, try? await self.send(packet, to: device)) }
       }
       for await (device, receipt) in group {
         guard let receipt else {
@@ -285,7 +317,7 @@ public actor NotificationRelay {
 
   func drying() async {
     await prune()
-    await dispatch(.init(kind: "drying"))
+    await dispatch(.init(kind: "drying"), topic: .autoDry)
   }
 
   func handle(_ event: PrinterEvent, snapshot: PrinterSnapshot?, now: Date = .now) async {
@@ -297,11 +329,13 @@ public actor NotificationRelay {
     alert.eventID = UUID(uuidString: event.id)
     if let eventID = alert.eventID { alert.id = eventID }
     guard !list.isEmpty else {
-      await dispatch(alert)
+      await dispatch(alert, topic: AlertTopic(event))
       return
     }
     for (i, change) in list.enumerated() {
-      await publish(change, with: i == list.count - 1 ? alert : .init(kind: "progress"), now: now)
+      let last = i == list.count - 1
+      await publish(change, with: last ? alert : .init(kind: "progress"), now: now,
+                    topic: last ? AlertTopic(event) : nil)
     }
   }
 
@@ -335,7 +369,9 @@ public actor NotificationRelay {
     for change in changes { await publish(change, with: .init(kind: "progress"), now: now) }
   }
 
-  private func publish(_ change: ActivityPlanner.Push, with base: RelayMessage, now: Date) async {
+  private func publish(
+    _ change: ActivityPlanner.Push, with base: RelayMessage, now: Date, topic: AlertTopic? = nil
+  ) async {
     var message = base
     switch change {
     case .start(_, let value, _):
@@ -357,6 +393,6 @@ public actor NotificationRelay {
       for key in state.subscriptions.keys { state.subscriptions[key] = Subscription() }
     }
     save()
-    if message.activity != nil || base.kind != "progress" { await dispatch(message) }
+    if message.activity != nil || base.kind != "progress" { await dispatch(message, topic: topic) }
   }
 }

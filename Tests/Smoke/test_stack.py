@@ -99,6 +99,13 @@ def check_stack():
         time.sleep(1)
     assert incoming["printerName"] == "Lab H2C"
     assert sorted(incoming["serverFeatures"]) == ["camera", "inventory", "notificationRelay:clawprint-push.crashprone.com"]
+    options = "/v1/notification-options"
+    assert incoming["supportsAlertOptions"]
+    request(pin, options, 401, payload={})
+    assert json.loads(request(pin, options, 200, device, {})) == {"muted": []}
+    mute = {"muted": ["firstLayer"]}
+    assert json.loads(request(pin, options, 200, device, {"options": mute})) == mute
+    request(pin, options, 400, device, {"deviceToken": "other"})
     request(pin, "/v1/relay", 401)
     info = json.loads(request(pin, "/v1/relay", 200, device))
     assert not info["enabled"] and len(info["route"]) == 64 and "push" not in incoming["serverFeatures"]
@@ -131,8 +138,12 @@ def check_stack():
     compose("restart", "server")
     compose("up", "-d", "--wait", "--wait-timeout", "60")
     assert state(pin, device)["cameraPath"] == master
+    assert json.loads(request(pin, options, 200, device, {})) == mute
+    assert json.loads(request(pin, options, 200, other, {})) == {"muted": []}
+    print("PASS • local alert choices persist per phone without enrolling for pushes", flush=True)
     request(pin, "/v1/pairing", 204, other, method="DELETE")
     request(pin, "/v1/state", 401, other)
+    request(pin, options, 401, other, {"options": mute})
     assert len(operator("devices").splitlines()) == 1
     operator("revoke", hashlib.sha256(device.encode()).hexdigest()[:12])
     request(pin, "/v1/state", 401, device)

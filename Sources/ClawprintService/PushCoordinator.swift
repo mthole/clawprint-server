@@ -36,7 +36,8 @@ public actor PushCoordinator {
         let alert = Pushes.alert(for: event)
         let pushes = snapshot.map { planner.handle(event, snapshot: $0, now: now) } ?? []
         await persist(starting: event.kind == .started && snapshot != nil)
-        for device in await store.devices {
+        let topic = AlertTopic(event)
+        for device in await store.devices where device.alertOptions?.allows(topic) != false {
             await deliver(alert, to: device.token, environment: device.environment, dropDevice: true)
         }
         for push in pushes { await deliver(push, now: now) }
@@ -49,7 +50,7 @@ public actor PushCoordinator {
         guard let bytes = try? JSONSerialization.data(withJSONObject: ["aps": aps]) else { return }
         let push = APNsRequest(pushType: .alert, priority: 10, collapseID: nil,
             expiration: Date.now.addingTimeInterval(900), payload: JSONObject(bytes))
-        for device in await store.devices {
+        for device in await store.devices where device.alertOptions?.allows(.autoDry) != false {
             await deliver(push, to: device.token, environment: device.environment, dropDevice: true)
         }
     }

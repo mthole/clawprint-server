@@ -9,7 +9,7 @@
 **[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Filament check](#will-this-print-run-out) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 > [!NOTE]
-> **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. We recommend build 5 for the notification fix. You can use the browser right away.
+> **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. Use build 7 for per-phone alert choices and personality packs. You can use the browser right away.
 
 ## How it works
 
@@ -38,13 +38,13 @@ For [optional notifications](SECURITY.md#optional-notifications), the server sen
 
 Install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). Check that `docker info` and `docker compose version` work on the server. You’ll also need `curl`, `tar` and `sha256sum`.
 
-In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.5.0/clawprint-0.5.0.tar.gz) automatically selects the right image for your CPU.
+In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.6.0/clawprint-0.6.0.tar.gz) automatically selects the right image for your CPU.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.5.0/clawprint-0.5.0.tar.gz -o clawprint-0.5.0.tar.gz &&
-echo '105b82d7d3cf050cfdd5d3e6c82b0d4a0c398991e4c7fe5b677522052688cc78  clawprint-0.5.0.tar.gz' | sha256sum -c - &&
-tar -xzf clawprint-0.5.0.tar.gz &&
-cd clawprint-0.5.0
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.6.0/clawprint-0.6.0.tar.gz -o clawprint-0.6.0.tar.gz &&
+echo 'b1d15af2f659a713b3eacfdab7f9041fddae2f52a3eff277358085d24048af4f  clawprint-0.6.0.tar.gz' | sha256sum -c - &&
+tar -xzf clawprint-0.6.0.tar.gz &&
+cd clawprint-0.6.0
 ```
 
 ### 2. Start the server
@@ -101,6 +101,12 @@ Choose **Turn On** after pairing and allow notifications in iOS, or opt in later
 1. Open **Clawprint → … → Settings → Print notifications**.
 2. Turn it on and tap **Send Test Notification**. Look for **Clawprint test**. You can do this with the printer idle and controls off.
 3. Allow **Live Activities** in iPhone Settings. The next print will show progress on the Lock Screen.
+
+In **Settings → Alert types** (build 7), choose which events should reach this iPhone. For example, leave **Paused for a refill** on and turn **Runout detected** off to hear about a filament change only when the printer needs you. Other phones, Live Activities and print history keep their own behavior.
+
+**Check the first layer** waits for 15 seconds of continued printing after the layer counter changes from 1 to 2. It asks you to look for lifting or gaps. A pause, inspection or gap in printer reports can delay or skip the reminder.
+
+In **Settings → Personality**, preview the built-in packs, make one to share, or pick Quiet. Packs stay on your phone. [See how the options work](QUICKSTART.md#choose-what-reaches-your-phone).
 
 Leave the server awake and online. [See what’s shared](SECURITY.md#optional-notifications).
 
@@ -159,13 +165,13 @@ Choose automatic deductions separately in **Filament & drying** on the phone. Cl
 
 [Download and extract](#1-get-the-installer) the new installer next to the existing folder on the **same Linux server**. Keep your existing volumes and pairing. If you use notifications, update the app in TestFlight to 0.2 build 4 or later.
 
-Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0 through 0.4.0) and run the following commands.
+Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0 through 0.5.0) and run the following commands.
 
 ```sh
-old=clawprint-0.4.0
+old=clawprint-0.5.0
 "$old/clawprint" stop &&
-cp -p "$old/.env" clawprint-0.5.0/.env &&
-cd clawprint-0.5.0 &&
+cp -p "$old/.env" clawprint-0.6.0/.env &&
+cd clawprint-0.6.0 &&
 ./clawprint start &&
 ./clawprint doctor --camera
 ```
@@ -241,7 +247,7 @@ This pilot targets one H2C per installation. The portable package has been teste
 ```sh
 git clone https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout v0.5.0
+git checkout v0.6.0
 ./clawprint build
 ./clawprint setup
 ```
@@ -261,7 +267,9 @@ python3 Tests/Smoke/test_accounting.py
 
 Run the five Docker tests one at a time on a development machine with an available Docker subnet. They use loopback ports, a simulated printer and a local video pattern. They cover pairing, read-only access, editor confirmations and revocation, camera sharing, recovery and idle shutdown, FTPS accounting and a same-color replacement.
 
-With both `clawprint-server:0.4.0` and `clawprint-server:0.5.0` already available locally, run `python3 Tests/Smoke/test_swap_upgrade.py` to test a mid-print upgrade. It confirms a previously saved replacement in the web editor, restarts the test server and verifies that repeated finish reports deduct the post-swap amount just once.
+With the 0.5.0 image available locally, run `python3 Tests/Smoke/test_upgrade.py --from-version 0.5.0` to check that the current release retains phone pairing and leaves notifications off until enabled.
+
+With both `clawprint-server:0.4.0` and `clawprint-server:0.6.0` already available locally, run `python3 Tests/Smoke/test_swap_upgrade.py` to test a mid-print upgrade. It confirms a previously saved replacement in the web editor, restarts the test server and verifies that repeated finish reports deduct the post-swap amount just once.
 
 </details>
 

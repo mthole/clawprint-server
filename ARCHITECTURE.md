@@ -26,7 +26,7 @@ By default the reader winds down after eight seconds without viewers. The `print
 - `POST /pair` exchanges a short-lived invitation for one phone credential. Authenticate the certificate from the local code before exchanging anything. Redirects must be refused.
 - Authenticated `/v1/state`, `/v1/events` and `/v1/snapshot.jpg` supply the dashboard. A camera-only key is scoped to that phone. `DELETE /v1/pairing` revokes the caller.
 - `POST /v1/filament` applies revision-checked inventory edits. `POST /v1/commands` also requires explicit operator opt-in and a fresh report. A command acknowledgement confirms dispatch. Check subsequent printer status for the physical result.
-- See the [versioned protocol types](https://github.com/mthole/BambuKit/tree/0.3.0/Sources/BambuKit) and [integration test](Tests/Smoke/test_stack.py) for the wire format.
+- See the [versioned protocol types](https://github.com/mthole/BambuKit/tree/0.4.0/Sources/BambuKit) and [integration test](Tests/Smoke/test_stack.py) for the wire format.
 
 ## What the printer supplies
 
@@ -48,13 +48,21 @@ The source retains a file bridge and optional push implementation for existing o
 
 ## Notifications
 
-Clawprint 0.2 builds 4–6 use the same beta host as server 0.2.1 and later. The server advertises `notificationRelay:clawprint-push.crashprone.com` in its features. The iPhone checks the whole value against its own fixed host. It never takes a registration URL from the LAN. If the versions disagree, local features remain available. Update both clients to enable alerts.
+Clawprint 0.2 builds 4–7 use the same beta host as server 0.2.1 and later. The server advertises `notificationRelay:clawprint-push.crashprone.com` in its features. The iPhone checks the whole value against its own fixed host. It never takes a registration URL from the LAN. If the versions disagree, local features remain available. Update both clients to enable alerts.
 
 1. The paired iPhone asks its local server for `GET /v1/relay`. It verifies the public Ed25519 route derived from that pairing and asks the user for permission. A server with `CLAWPRINT_RELAY=0` in its environment omits the entire interface.
 2. The official app signs a one-time challenge with Apple App Attest and registers the route and its APNs targets with the hosted service over HTTPS. The home server never receives the Apple device token.
 3. `POST /v1/relay/enable` verifies the registration with a signed request and remembers consent for that one pairing. `POST /v1/relay/test` sends a test alert and `POST /v1/relay/disable` removes the local subscription and requests remote removal. These local endpoints require a valid phone credential.
 4. The server sends signed event and progress messages to `https://clawprint-push.crashprone.com/v1/send` in a separate task. Messages use random IDs and a limited set of structured fields. The hosted service constructs Apple payloads, rejects replays and manages a separate activity channel for each participating phone. Only that phone can retrieve its channel from the local status endpoint.
 5. Server restarts restore subscriptions from the data volume. Removing a pairing blocks new sends. Local monitoring, video and controls work independently of internet delivery. See [privacy and retention](SECURITY.md#optional-notifications).
+
+### Per-phone choices and first-layer timing
+
+Starting with 0.6, `GET /v1/state` advertises `supportsAlertOptions` when a phone can read and save its alert choices. Send an authenticated `POST /v1/notification-options` with `{}` to read, or `{"options":{"muted":["firstLayer","runoutNotice"]}}` to replace the muted set. The result is the saved options. The public server uses the authenticated phone pairing. It rejects an explicit device token, browser sessions, camera and Home Assistant credentials. The direct APNs installation additionally needs its existing registration in the body.
+
+Choices stay on the local server. The default is an empty muted set. Selection never opts a device in. Revoking and pairing again starts with the defaults. Each event stays available in history, including the runout notice and the pause for replacement. A muted event with a Live Activity change travels as a progress update with no alert or event ID. Otherwise the server skips delivery for that pairing. An explicit test notification is independent of these choices.
+
+The wire name `firstLayerDone` is unchanged. The first-layer prompt needs live reports for layer 1, a transition to layer 2 and 15 seconds of continued printing without an inspection, fault or pause. A long gap breaks the observation. The same result is exposed as `firstLayerChecked` to keep the phone’s optional tip in sync. This is a prompt for visual inspection. It cannot certify adhesion.
 
 ## Persistence and updates
 

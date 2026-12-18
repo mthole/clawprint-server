@@ -198,6 +198,28 @@ actor FakeSender: PushSender {
         return (PushCoordinator(sender: sender, store: store, planner: ActivityPlanner(), logger: Logger(label: "test")), store, dir)
     }
 
+    @Test func optionsFilterOnlyAlertsAndPersistAcrossRegistration() async throws {
+        let sender = FakeSender()
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let original = Device(token: "a", environment: .sandbox, pushToStartToken: "start-a")
+        try await store.register(original)
+        try await store.register(Device(token: "b", environment: .sandbox))
+        let muted = AlertOptions(muted: [.autoDry, .started, .firstLayer, .runoutNotice])
+        #expect(try await store.notificationOptions(for: "a", updating: muted) == muted)
+        try await store.register(original)
+        let restored = try DeviceStore(directory: dir)
+        #expect(try await restored.notificationOptions(for: "a", updating: nil) == muted)
+        #expect(try await restored.notificationOptions(for: "b", updating: nil) == AlertOptions())
+        await c.handle(event(.started), snapshot: try snapshot(.running, layer: 1), now: t0)
+        await c.handle(event(.firstLayerDone), snapshot: nil)
+        await c.dryerConfirmed("Upper")
+        await c.handle(event(.hmsWarning, code: "1800_2000_0003_0001"), snapshot: nil)
+        await c.handle(event(.paused, code: "runout"), snapshot: nil)
+        let targets = await sender.sent.map(\.target)
+        #expect(targets == ["b", "start-a", "b", "b", "b", "a", "b"])
+    }
+
     @Test func coordinatorWithoutAChannelUsesActivityTokens() async throws {
         let sender = FakeSender()
         let (c, store, dir) = try coordinator(sender)

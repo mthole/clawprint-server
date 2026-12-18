@@ -12,6 +12,7 @@ public struct Device: Codable, Sendable, Equatable {
     /// The running activity's own token: used only while there is no broadcast channel.
     public var activityToken: String?
     public var registeredAt: Date
+    var alertOptions: AlertOptions?
 
     public init(token: String, environment: APNsEnvironment, name: String? = nil, pushToStartToken: String? = nil,
                 activityToken: String? = nil, registeredAt: Date = Date()) {
@@ -78,6 +79,20 @@ public actor DeviceStore {
             state.devices.append(device)
         }
         try save()
+    }
+
+    /// Direct APNs installations use the phone's already-registered identifier.
+    /// Registration refreshes keep these choices. A read never enrolls a device.
+    func notificationOptions(for token: String, updating options: AlertOptions?) throws -> AlertOptions? {
+        guard let i = state.devices.firstIndex(where: { $0.token == token }) else { return nil }
+        let previous = state.devices[i].alertOptions
+        guard let options else { return previous ?? AlertOptions() }
+        state.devices[i].alertOptions = options
+        do { try save() } catch {
+            state.devices[i].alertOptions = previous
+            throw error
+        }
+        return options
     }
 
     public func remove(token: String) throws {

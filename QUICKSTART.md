@@ -90,6 +90,14 @@ The server works locally with alerts off. For optional push alerts and Live Acti
 3. Allow Live Activities in iPhone Settings for Lock Screen progress during real prints. Focus, alert settings and iOS delivery limits can affect what appears.
 4. Disable **Print notifications** whenever you want. The server operator can block hosted notifications for everyone with `./clawprint notifications off`. Use `./clawprint notifications on` to allow them again. This can resume existing subscriptions and restarts the server briefly.
 
+### Choose what reaches your phone
+
+With iPhone build 7 and server 0.6, open **… → Settings → Alert types** on home Wi-Fi. All 14 alert types start on. Choose **Needs attention** to keep warnings and pauses, or choose individual events and tap **Save**. You can turn off **Runout detected** and keep **Paused for a refill** if you only want to be called over when the printer needs you. Each phone has its own choices. Saving them leaves enrollment, print history and Live Activities alone.
+
+**Check the first layer** is a reminder to inspect your plate. Clawprint waits until the printer has reported both the first and second layers and kept printing for 15 seconds. An inspection, a pause or interrupted reports can delay or skip the reminder. A very short print may finish without it.
+
+**… → Settings → Personality** is local to the iPhone. Pick a built-in pack, create your own or preview a shared `.clawpack` file. Quiet hides character messages. The printer and server keep operating as usual.
+
 The hosted relay handles Apple delivery using outbound connections. The computer and phone need outbound HTTPS to `clawprint-push.crashprone.com` during setup, and the iPhone must be able to reach Apple. If setup stalls, check the host clock, DNS, firewall and iPhone permissions. Reopen the app on home Wi-Fi and retry. A sleeping computer can’t report events. The camera, history and controls still require a route to your server.
 
 The relay receives event types, timing, progress, random event identifiers and notification routing information. Files, camera images, printer names and LAN credentials stay on your network. See [Security and privacy](SECURITY.md#optional-notifications).
@@ -148,7 +156,7 @@ Leave that terminal open. The helper checks new local Studio slices, waits for a
 Once the print has started, run this on the computer with the original sliced file. This example assumes you extracted the installer under your Linux home directory.
 
 ```sh
-python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.5.0 && ./clawprint import-slice'
+python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.6.0 && ./clawprint import-slice'
 ```
 
 On a Mac you can omit the filename to try Studio’s open session. For a local slice on the server, use `python3 scripts/studio.py /path/to/plate.gcode.3mf | ./clawprint import-slice` in the installer folder.

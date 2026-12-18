@@ -116,6 +116,32 @@ public struct HTTPAPI: Sendable {
             }
         }
 
+        // Using a body keeps legacy device identifiers out of URLs and access logs.
+        // Paired installations always derive the identity from the bearer.
+        v1.post("notification-options") { request, _ in
+            guard let input = try? ClawprintAPI.decoder.decode(
+                ClawprintAPI.AlertRequest.self, from: try await body(request)
+            ) else { return Response(status: .badRequest) }
+            do {
+                if api.pairing != nil {
+                    guard let relay = api.relay else { return Response(status: .notFound) }
+                    guard input.deviceToken == nil else { return Response(status: .badRequest) }
+                    let token = String((request.headers[.authorization] ?? "").dropFirst(7))
+                    return try json(await relay.notificationOptions(for: token, updating: input.options))
+                }
+                guard api.pushesEnabled else { return Response(status: .notFound) }
+                guard let token = input.deviceToken, !token.isEmpty else { return Response(status: .badRequest) }
+                guard let saved = try await api.store.notificationOptions(for: token, updating: input.options) else {
+                    return try json(ClawprintAPI.Problem(error: "Register this phone for notifications first."), status: .conflict)
+                }
+                return try json(saved)
+            } catch RelayFailure.disabled {
+                return Response(status: .unauthorized)
+            } catch {
+                return try json(ClawprintAPI.Problem(error: "Couldn’t save your alert choices."), status: .serviceUnavailable)
+            }
+        }
+
         v1.get("state") { request, _ in
             let token = String((request.headers[.authorization] ?? "").dropFirst(7))
             let key = Pairing.digest("clawprint-camera:" + token).prefix(32)
@@ -129,6 +155,8 @@ public struct HTTPAPI: Sendable {
             )
             status.printerName = api.name
             status.printerAlerts = report.alerts
+            status.supportsAlertOptions = api.pairing == nil ? api.pushesEnabled : api.relay != nil
+            status.firstLayerChecked = report.firstLayerChecked
             status.printer?.cameraURL = nil
             status.printer?.jobFile = nil
             var features = ["inventory"]

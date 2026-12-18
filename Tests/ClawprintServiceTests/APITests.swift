@@ -36,6 +36,34 @@ import Testing
         }
     }
 
+    @Test func directOptionsRequireAnExistingRegistrationAndValidTopics() async throws {
+        let (api, dir) = try make(Sent())
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await api.store.register(Device(token: "this-device", environment: .sandbox))
+        try await Application(router: api.router()).test(.router) { client in
+            let path = "/v1/notification-options"
+            for (body, code): (String, Int) in [
+                ("{}", 400),
+                (#"{"deviceToken":"unregistered"}"#, 409),
+                (#"{"deviceToken":"this-device","options":{"muted":["other"]}}"#, 400),
+                (#"{"deviceToken":"this-device","options":{"muted":["firstLayer"]}}"#, 200),
+                (#"{"deviceToken":"this-device"}"#, 200)
+            ] {
+                try await client.execute(uri: path, method: .post, headers: auth, body: .init(string: body)) {
+                    #expect($0.status.code == code)
+                    if code == 200 {
+                        #expect($0.headers[.cacheControl] == "no-store")
+                        let reply = Data($0.body.readableBytesView)
+                        #expect(!String(decoding: reply, as: UTF8.self).contains("this-device"))
+                        let options = try JSONDecoder().decode(AlertOptions.self, from: reply)
+                        #expect(options.muted == [.firstLayer])
+                    }
+                }
+            }
+        }
+        #expect(await api.store.devices.count == 1)
+    }
+
     @Test func stateBeforeAnyReport() async throws {
         let (api, dir) = try make(Sent())
         defer { try? FileManager.default.removeItem(at: dir) }

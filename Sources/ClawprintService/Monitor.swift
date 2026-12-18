@@ -22,6 +22,7 @@ public actor Monitor {
         let last: Date?
         let alerts: [ClawprintAPI.PrinterAlert]
         let version: UUID
+        var firstLayerChecked = false
 
         func recent(at now: Date, within limit: TimeInterval) -> Bool {
             guard printer != nil, let last else { return false }
@@ -29,7 +30,8 @@ public actor Monitor {
         }
     }
 
-    var report: Report { Report(printer:snapshot,last:lastReportAt,alerts:alerts.list,version:version) }
+    var report: Report { Report(printer:snapshot,last:lastReportAt,alerts:alerts.list,version:version,
+                                firstLayerChecked:engine.firstLayerChecked) }
 
     func setAlert(_ change: ClawprintAPI.AlertChange, at date: Date = .now) throws {
         guard report.recent(at:date,within:30) else { throw InventoryConflict("Waiting for fresh printer status.") }

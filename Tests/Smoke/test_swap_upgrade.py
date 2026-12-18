@@ -62,7 +62,7 @@ def check():
     new = edit("save",bay=BAY,name="Refill",grams=350,**details)["rolls"][BAY]["id"]
     assert first != new
     # Recreate the relay and its camera sidecar. Keep the printer running.
-    env.update(CLAWPRINT_IMAGE_TAG="0.5.0")
+    env.update(CLAWPRINT_IMAGE_TAG="0.6.0")
     compose("up","-d","--wait","--wait-timeout","90","--no-deps","server","camera")
     view = browser.wait(reader,lambda s:s.get("online"))
     assert view["printer"]["state"]=="RUNNING"

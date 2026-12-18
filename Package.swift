@@ -11,7 +11,7 @@ let package = Package(
         .executable(name: "clawprint-server", targets: ["clawprint-server"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mthole/BambuKit.git", exact: "0.3.0"),
+        .package(url: "https://github.com/mthole/BambuKit.git", exact: "0.4.0"),
         .package(url: "https://github.com/swift-server-community/mqtt-nio.git", from: "2.12.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.6.0"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.29.0"),

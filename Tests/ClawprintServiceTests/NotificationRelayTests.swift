@@ -88,6 +88,55 @@ private actor TestRelay: RelayTransport {
     await #expect(throws: RelayFailure.self) { try await restarted.test(first) }
   }
 
+  @Test func hostedChoicesArePerPhoneAndPreserveActivityOnlyPackets() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try setup(first)
+    try setup(second)
+    let transport = TestRelay()
+    let api = try NotificationRelay(directory: directory, transport: transport)
+    let mute = AlertOptions(muted: [.started, .firstLayer, .autoDry, .finished, .runoutNotice])
+    #expect(try await api.notificationOptions(for: first, updating: mute) == mute)
+    #expect(await transport.packets.isEmpty)
+    try await api.enable(first)
+    try await api.disable(first)
+    try await api.enable(first)
+    try await api.enable(second)
+    let a = try await api.settings(first).route
+    let b = try await api.settings(second).route
+    let restored = try NotificationRelay(directory: directory, transport: transport)
+    #expect(try await restored.notificationOptions(for: first, updating: nil) == mute)
+    #expect(try await restored.notificationOptions(for: second, updating: nil) == AlertOptions())
+    let t = Date()
+    var snap = try PushTests().snapshot(.running)
+    await restored.handle(.init(kind: .started, at: t, jobName: snap.jobName), snapshot: snap, now: t)
+    #expect(await restored.channel(first, for: snap) == "test-channel")
+    await restored.handle(.init(kind: .firstLayerDone, at: t, jobName: snap.jobName), snapshot: nil)
+    await restored.drying()
+    await restored.handle(.init(kind: .hmsWarning, at: t, jobName: snap.jobName,
+                                code: "1800_2000_0003_0001"), snapshot: nil)
+    await restored.handle(.init(kind: .paused, at: t, jobName: snap.jobName, code: "runout"), snapshot: nil)
+    snap.gcodeState = .finish
+    await restored.handle(.init(kind: .finished, at: t, jobName: snap.jobName), snapshot: snap, now: t + 75)
+    let sent = await transport.packets
+    func messages(_ id: String) throws -> [RelayMessage] {
+      try sent.filter { $0.route == id }.map { try JSONDecoder().decode(RelayMessage.self, from: $0.data) }
+        .filter { !["verify", "revoke"].contains($0.kind) }
+    }
+    let one = try messages(a), two = try messages(b)
+    #expect(one.map(\.kind) == ["progress", "filamentRunout", "progress"])
+    #expect(one.compactMap(\.activity) == ["start", "end"])
+    #expect(one.filter { $0.kind == "progress" }.allSatisfy { $0.eventID == nil })
+    #expect(two.map(\.kind) == ["started", "firstLayerDone", "drying", "hmsWarning", "filamentRunout", "finished"])
+    #expect(one.compactMap(\.run) == two.compactMap(\.run))
+    try await Pairing(directory: directory).revoke(first)
+    await #expect(throws: RelayFailure.disabled) {
+      _ = try await restored.notificationOptions(for: first, updating: nil)
+    }
+    await restored.drying()
+    try setup(first)
+    #expect(try await restored.notificationOptions(for: first, updating: nil) == AlertOptions())
+  }
+
   @Test func failuresNeverEnableAnUnregisteredPhone() async throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     try setup(first)
@@ -162,11 +211,30 @@ private actor TestRelay: RelayTransport {
         #expect(s.serverFeatures?.contains("notificationRelay:clawprint-push.crashprone.com") == true)
         #expect(s.serverFeatures?.contains("notificationRelay") == false)
         #expect(s.serverFeatures?.contains("push") == false)
+        #expect(s.supportsAlertOptions == true)
+        #expect(s.firstLayerChecked == false)
       }
       try await client.execute(uri: "/v1/relay", method: .get, headers: auth) {
         #expect($0.status == .ok)
       }
       #expect(await transport.packets.isEmpty)
+      let path = "/v1/notification-options"
+      try await client.execute(uri: path, method: .post, body: .init(string: "{}")) {
+        #expect($0.status == .unauthorized)
+      }
+      let forged = try JSONEncoder().encode(ClawprintAPI.AlertRequest(deviceToken: second))
+      try await client.execute(uri: path, method: .post, headers: auth, body: .init(bytes: forged)) {
+        #expect($0.status == .badRequest)
+      }
+      for body in [#"{"options":{"muted":["resumed"]}}"#, "{}"] {
+        try await client.execute(uri: path, method: .post, headers: auth, body: .init(string: body)) {
+          #expect($0.status == .ok)
+          let reply = try JSONDecoder().decode(AlertOptions.self, from: Data($0.body.readableBytesView))
+          #expect(reply.muted == [.resumed])
+        }
+      }
+      #expect(await transport.packets.isEmpty)
+      #expect(try await !relay.settings(first).enabled)
       try await client.execute(uri: "/v1/relay/enable", method: .post, headers: auth) {
         #expect($0.status == .ok)
       }
