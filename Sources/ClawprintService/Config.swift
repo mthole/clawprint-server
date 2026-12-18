@@ -41,8 +41,15 @@ public struct Config: Sendable {
             guard let v = env[name]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { throw Error.missing(name) }
             return v
         }
+        let root = URL(fileURLWithPath: env["CLAWPRINT_DATA"] ?? "data", isDirectory: true)
+        let native = env["CLAWPRINT_PAIRING"] == "1" || env["CLAWPRINT_NATIVE"] == "1"
+        let layout = native ? try? Installation.read(root) : nil
+        let removed = layout?.printers.contains { $0.id == layout?.legacyPrinterID && $0.removed } == true
         let code: String
-        if let file = env["PRINTER_ACCESS_CODE_FILE"] {
+        if removed {
+            // Retain the original API identity, never reconnect its retired hardware.
+            code = ""
+        } else if let file = env["PRINTER_ACCESS_CODE_FILE"] {
             code = try String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
             if code.isEmpty { throw Error.missing("PRINTER_ACCESS_CODE_FILE contents") }
         } else {
@@ -52,7 +59,7 @@ public struct Config: Sendable {
             printerHost: try value("PRINTER_HOST"),
             printerSerial: try value("PRINTER_SERIAL"),
             accessCode: code,
-            dataDirectory: URL(fileURLWithPath: env["CLAWPRINT_DATA"] ?? "data", isDirectory: true)
+            dataDirectory: root
         )
         config.apns = try apnsFromEnvironment(env)
         if let file = env["CLAWPRINT_API_TOKEN_FILE"] {

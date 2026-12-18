@@ -11,6 +11,7 @@ public final class PrinterRegistry: Sendable {
     private let additional: [PrinterRuntime]
     private let apiEnabled: Bool
     private let retention: [URL]
+    private let retired: [@Sendable () async -> Void]
 
     public init(config: Config, environment: [String:String], logger: Logger) async throws {
         let paired = environment["CLAWPRINT_PAIRING"] == "1"
@@ -33,17 +34,49 @@ public final class PrinterRegistry: Sendable {
         let primaryRecord = layout.flatMap { plan in
             plan.manifest.printers.first { $0.id == plan.manifest.legacyPrinterID }
         }
+        let sender = try paired ? nil : config.apns.map { try APNsClient(credentials: $0) }
         primary = try await PrinterRuntime(config: config, environment: environment,
-            viewers: viewers, pairing: pairing, layout: layout, record: primaryRecord, logger: logger)
+            viewers: viewers, pairing: pairing, layout: layout, record: primaryRecord, logger: logger, sender: sender)
         var others: [PrinterRuntime] = []
+        var closures = [@Sendable () async -> Void]()
         if let layout {
+            let enrollment = primary.api.relay
+            let phones = primary.api.store
+            for record in layout.manifest.printers where !record.active {
+                let legacy = record.id == layout.manifest.legacyPrinterID
+                let directory = layout.directory(record.id)
+                if record.removed && !legacy && !FileManager.default.fileExists(atPath: directory.path) { continue }
+                try Installation.checkDirectory(record, directory)
+                let scope = PrinterScope(root: root, record: record, legacy: legacy)
+                if let enrollment, FileManager.default.fileExists(atPath: directory.appendingPathComponent("relay-state.json").path) {
+                    let relay = legacy ? enrollment : try NotificationRelay(directory: directory, transport: HostedRelay(),
+                        installation: root, binding: scope, enrollment: enrollment)
+                    closures.append {
+                        while !Task.isCancelled {
+                            if await relay.retirePrinter() { return }
+                            try? await Task.sleep(for: .seconds(60))
+                        }
+                    }
+                }
+                if let sender, FileManager.default.fileExists(atPath: directory.appendingPathComponent("state.json").path) {
+                    let store = legacy ? phones : try DeviceStore(directory: directory)
+                    closures.append {
+                        while !Task.isCancelled {
+                            if await store.retirePrinter(using: sender) { return }
+                            try? await Task.sleep(for: .seconds(60))
+                        }
+                    }
+                }
+            }
             for record in layout.manifest.printers where record.id != layout.manifest.legacyPrinterID && record.active {
                 let runtime = try await PrinterRuntime(config: config, environment: environment,
-                    viewers: viewers, pairing: pairing, layout: layout, record: record, logger: logger)
+                    viewers: viewers, pairing: pairing, layout: layout, record: record, logger: logger,
+                    enrollment: primary.api.relay, sender: sender, devices: primary.api.store)
                 others.append(runtime)
             }
         }
         additional = others
+        retired = closures
         logger.notice("Loaded \(others.count + (primary.enabled ? 1 : 0)) printer runtime(s).")
     }
 
@@ -59,6 +92,7 @@ public final class PrinterRegistry: Sendable {
                     try? await Task.sleep(for: .seconds(3600))
                 }
             }
+            for release in retired { group.addTask { await release() } }
             for runtime in [primary] + additional where runtime.enabled {
                 group.addTask { await runtime.run() }
             }
@@ -95,7 +129,8 @@ struct PrinterRuntime: Sendable {
     let enabled: Bool
 
     init(config base: Config, environment: [String:String], viewers: Viewers, pairing: Pairing?,
-         layout: Installation?, record: PrinterRecord?, logger: Logger) async throws {
+         layout: Installation?, record: PrinterRecord?, logger: Logger,
+         enrollment: NotificationRelay? = nil, sender: (any PushSender)? = nil, devices: DeviceStore? = nil) async throws {
         var config = base
         let root = base.dataDirectory
         let legacy = record?.id == layout?.manifest.legacyPrinterID
@@ -109,7 +144,6 @@ struct PrinterRuntime: Sendable {
                 guard let host = record.host, let serial = record.serial else { throw Installation.Failure.invalid }
                 config.printerHost = host
                 config.printerSerial = serial
-                config.apns = nil
                 let secret = URL(fileURLWithPath: environment["PRINTER_ACCESS_CODE_FILE"] ?? "/printer/code")
                     .deletingLastPathComponent().appendingPathComponent(record.id + ".code")
                 let code = (try? String(contentsOf: secret, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -128,9 +162,16 @@ struct PrinterRuntime: Sendable {
         if let record { try await filament?.bind(to: record) }
         let store = try DeviceStore(directory: directory)
         let planner = await store.state.planner
-        // v1 push registrations belong only to the original printer.
-        let coordinator: PushCoordinator? = pairing == nil && legacy && enabled ? try config.apns.map {
-            PushCoordinator(sender: try APNsClient(credentials: $0), store: store, planner: planner, logger: logger)
+        // Keep registrations at the installation. Each coordinator owns exactly
+        // one planner and an independent set of delivery channels.
+        let direct: DirectAudience?
+        if let scope, sender != nil, let token = base.apiToken {
+            direct = DirectAudience(binding: scope, principal: .init(kind: "proxy", credential: token, canEdit: true),
+                                    phones: devices ?? store, instance: viewers.instanceID,
+                                    controls: controls && credentialOK)
+        } else { direct = nil }
+        let coordinator = (legacy || direct != nil) ? sender.map {
+            PushCoordinator(sender: $0, store: store, planner: planner, logger: logger, direct: direct)
         } : nil
         self.pushes = coordinator
         let connection = PrinterConnection(config: config, monitor: monitor, logger: logger) {
@@ -141,8 +182,11 @@ struct PrinterRuntime: Sendable {
             try Camera(go2rtc: $0, stream: scope?.stream ?? "printer", dataDirectory: directory, monitor: monitor)
         } : nil
         cameraMode = CameraMode(setting: legacy ? environment["CLAWPRINT_CAMERA_MODE"] : record?.cameraMode)
-        let relay: NotificationRelay? = pairing != nil && legacy && enabled && environment["CLAWPRINT_RELAY"] != "0"
-            ? try NotificationRelay(directory: directory, installation: root) : nil
+        let relay: NotificationRelay?
+        if pairing != nil && environment["CLAWPRINT_RELAY"] != "0" {
+            relay = try NotificationRelay(directory: directory, transport: HostedRelay(), installation: root,
+                                          binding: legacy ? nil : scope, enrollment: enrollment)
+        } else { relay = nil }
         var endpoint = HTTPAPI(apiToken: pairing == nil ? (base.apiToken ?? "") : "", monitor: monitor,
             store: store, camera: camera, eventLog: log, filament: filament,
             sendCommand: { command in try await connection.send(command) },
@@ -157,6 +201,7 @@ struct PrinterRuntime: Sendable {
         }
         endpoint.pairing = pairing
         endpoint.relay = relay
+        endpoint.direct = direct
         endpoint.pushesEnabled = coordinator != nil
         endpoint.name = String((record?.name ?? environment["PRINTER_NAME"] ?? "H2C").prefix(40))
         endpoint.commandsEnabled = controls && credentialOK
@@ -186,6 +231,7 @@ struct PrinterRuntime: Sendable {
             }
         }
         if let relay { group.addTask { await relay.run() } }
+        if let pushes { group.addTask { await pushes.run() } }
         group.addTask {
             for await emitted in monitor.events {
                 guard active else { break }
@@ -198,7 +244,7 @@ struct PrinterRuntime: Sendable {
                 }
                 guard active else { break }
                 relay?.submit(.event(event, emitted.snapshot))
-                await pushes?.handle(event, snapshot: emitted.snapshot)
+                pushes?.submit(.event(event, emitted.snapshot))
             }
         }
         group.addTask {
@@ -208,7 +254,7 @@ struct PrinterRuntime: Sendable {
                         let recent = (try? await log.recent()) ?? []
                         let changes = try await filament.observe(p,events:recent)
                         if let alert = changes.alert { await monitor.reportShortage(alert) }
-                        for unit in changes.confirmed { relay?.submit(.drying); await pushes?.dryerConfirmed(unit) }
+                        for unit in changes.confirmed { relay?.submit(.drying); pushes?.submit(.drying(unit)) }
                         for command in changes.commands where controls {
                             let report = await monitor.report
                             guard let current = report.printer, report.recent(at: .now, within: 12),
@@ -228,9 +274,10 @@ struct PrinterRuntime: Sendable {
                 // Only on fresh reports: refreshing a stale snapshot would hide an offline printer.
                 if await monitor.ready, let s = await monitor.snapshot, let last = await monitor.lastReportAt, Date().timeIntervalSince(last) < 30 {
                     relay?.submit(.tick(s))
-                    await pushes?.progress(s)
+                    pushes?.submit(.tick(s))
                 } else {
                     relay?.submit(.tick(nil))
+                    pushes?.submit(.tick(nil))
                 }
             }
         }

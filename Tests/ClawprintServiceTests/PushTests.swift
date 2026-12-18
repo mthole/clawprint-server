@@ -11,13 +11,17 @@ actor FakeSender: PushSender {
     var dead: Set<String> = []
 
     func setChannelWorks() { channelError = nil }
+    var unreachable = false
+    func setUnreachable(_ value: Bool) { unreachable = value }
     func kill(_ token: String) { dead.insert(token) }
 
     func send(_ push: APNsRequest, toDevice deviceToken: String, environment: APNsEnvironment) async throws {
         if dead.contains(deviceToken) { throw APNsError(status: 410, reason: "Unregistered") }
+        if unreachable { throw URLError(.cannotConnectToHost) }
         sent.append(Sent(kind: "device", target: deviceToken, request: push))
     }
     func broadcast(_ push: APNsRequest, channelID: String, environment: APNsEnvironment) async throws {
+        if unreachable { throw URLError(.cannotConnectToHost) }
         sent.append(Sent(kind: "broadcast", target: channelID, request: push))
     }
     var channelsMade = 0
@@ -70,6 +74,15 @@ actor FakeSender: PushSender {
         s.jobName = "Box"
         s.gcodeState = .finish
         #expect(state.channel(for: s, environment: .sandbox) == nil)
+    }
+
+    @Test func actionableAlertBindsTheOriginalInstallationAndPrinter() throws {
+        let target = Pairing.digest("clawprint/action/2/office.printer")
+        let push = Pushes.alert(for: event(.paused), target: target).payload.dictionary
+        #expect((push["event"] as? [String: Any])?["target"] as? String == target)
+        #expect((push["aps"] as? [String: Any])?["category"] as? String == "PRINT_PAUSED_TARGETED")
+        let readOnly = Pushes.alert(for: event(.paused), controls: false, target: target).payload.dictionary
+        #expect((readOnly["aps"] as? [String: Any])?["category"] == nil)
     }
 
     @Test func alertPayloads() {
@@ -198,6 +211,53 @@ actor FakeSender: PushSender {
         return (PushCoordinator(sender: sender, store: store, planner: ActivityPlanner(), logger: Logger(label: "test")), store, dir)
     }
 
+    @Test func directRotationKeepsConsentAndSignOutWinsOverALateRetry() async throws {
+        let (_, installed, dir) = try coordinator(FakeSender())
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let proof = String(repeating: "a", count: 64)
+        let first = DirectClaim(proof: proof, sequence: 1)
+        let a = Device(token: "old", environment: .sandbox, pushToStartToken: "start", activityToken: "first-job")
+        try await installed.register(a) // Before the upgrade.
+        let defaults = AlertOptions(muted: [.started])
+        let lab = AlertOptions(muted: [.autoDry, .firstLayer])
+        _ = try await installed.notificationOptions(for: a.token, updating: defaults)
+        try await installed.register(a, claim: first)
+        _ = try await installed.printerPreference(.init(scope: "original", deviceToken: a.token, enabled: false), for: "A")
+        _ = try await installed.printerPreference(.init(scope: "lab", deviceToken: a.token, enabled: true), for: "B")
+        _ = try await installed.printerPreference(.init(scope: "lab", deviceToken: a.token, options: lab), for: "B")
+        let replacement = Device(token: "new", environment: .production)
+        let store = try DeviceStore(directory: dir)
+        try await store.register(replacement, claim: DirectClaim(proof: proof, sequence: 3))
+        await #expect(throws: RelayFailure.refused) {
+            try await store.register(a, claim: DirectClaim(proof: proof, sequence: 2))
+        }
+        await #expect(throws: RelayFailure.refused) {
+            try await store.register(replacement, claim: DirectClaim(proof: String(repeating: "b", count: 64), sequence: 4))
+        }
+        #expect(await store.devices.map(\.token) == ["new"])
+        let phone = try #require(await store.devices.first)
+        #expect(phone.listening(to: "original") == nil)
+        #expect(phone.listening(to: "lab")?.alertOptions == lab)
+        #expect(phone.alertOptions == defaults)
+        #expect(phone.pushToStartToken == nil && phone.activityToken == nil)
+        try await store.expire(token: replacement.token)
+        let back = try DeviceStore(directory: dir)
+        #expect(await back.devices.isEmpty)
+        let fresh = Device(token: "final", environment: .production)
+        try await back.register(fresh, claim: DirectClaim(proof: proof, sequence: 4))
+        #expect(await back.devices.first?.listening(to: "original") == nil)
+        #expect(await back.devices.first?.listening(to: "lab")?.alertOptions == lab)
+        // The token could rotate again while the app signs out.
+        try await back.unregister(DirectClaim(proof: proof, sequence: 5), token: "different")
+        let signedOut = try DeviceStore(directory: dir)
+        await #expect(throws: RelayFailure.refused) {
+            try await signedOut.register(a, claim: DirectClaim(proof: proof, sequence: 6))
+        }
+        #expect(await signedOut.devices.isEmpty)
+        let persisted = try String(contentsOf: dir.appendingPathComponent("state.json"), encoding: .utf8)
+        #expect(!persisted.contains(proof) && !persisted.contains("first-job"))
+    }
+
     @Test func optionsFilterOnlyAlertsAndPersistAcrossRegistration() async throws {
         let sender = FakeSender()
         let (c, store, dir) = try coordinator(sender)
@@ -218,6 +278,144 @@ actor FakeSender: PushSender {
         await c.handle(event(.paused, code: "runout"), snapshot: nil)
         let targets = await sender.sent.map(\.target)
         #expect(targets == ["b", "start-a", "b", "b", "b", "a", "b"])
+    }
+
+    @Test func directRegistrationIsSharedButEveryPrinterAndFollowerOwnsItsActivity() async throws {
+        let sender = FakeSender()
+        await sender.setChannelWorks()
+        let (_, store, root) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00001"))
+        let b = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00002"))
+        let user = PrinterPrincipal(kind: "proxy", credential: "test-bearer", canEdit: true)
+        func authorize(_ grant: PrinterRecord.Grant?) throws {
+            var machine = b
+            machine.grants[user.key] = grant
+            let manifest = PrinterManifest(legacyPrinterID: a.id, printers: [a, machine])
+            try JSONEncoder().encode(manifest).write(to: root.appendingPathComponent("printers.json"), options: .atomic)
+        }
+        try authorize(.init(edit: false))
+        let home = DirectAudience(binding: .init(root: root, record: a, legacy: true), principal: user, phones: store)
+        let peer = DirectAudience(binding: .init(root: root, record: b, legacy: false), principal: user, phones: store)
+        let scope = try #require(peer.key)
+        let aPush = PushCoordinator(sender: sender, store: store, planner: .init(), logger: Logger(label: "A"), direct: home)
+        let folder = root.appendingPathComponent(b.id)
+        let second = try DeviceStore(directory: folder)
+        let bPush = PushCoordinator(sender: sender, store: second, planner: .init(), logger: Logger(label: "B"), direct: peer)
+        let one = Device(token: "phone-one", environment: .sandbox, pushToStartToken: "one-start", activityToken: "old-token")
+        let two = Device(token: "phone-two", environment: .sandbox, pushToStartToken: "two-start")
+        try await store.register(one)
+        try await store.register(two)
+        var snap = try snapshot(.running)
+        snap.jobName = "Box"
+        snap.taskID = "42"
+        var start = event(.started)
+        start.taskID = snap.taskID
+        await bPush.handle(start, snapshot: snap, now: t0)
+        #expect(await sender.sent.isEmpty)
+        #expect(try await !store.printerPreference(.init(scope: scope, deviceToken: one.token), for: b.id).enabled)
+        await #expect(throws: RelayFailure.disabled) {
+            _ = try await store.printerPreference(.init(scope: scope, deviceToken: "foreign", enabled: true), for: b.id)
+        }
+        let muted = AlertOptions(muted: [.started, .autoDry])
+        _ = try await store.printerPreference(.init(scope: scope, deviceToken: one.token, enabled: true), for: b.id)
+        _ = try await store.printerPreference(.init(scope: scope, deviceToken: one.token, options: muted), for: b.id)
+        try await store.register(one)
+        await bPush.progress(snap, now: t0.addingTimeInterval(10))
+        await aPush.handle(start, snapshot: snap, now: t0)
+        let id = Pairing.digest(one.token)
+        let channel = try #require(await peer.channel(id, for: snap, in: second, environment: .sandbox))
+        let original = try #require(await home.channel(id, for: snap, in: store, environment: .sandbox))
+        #expect(channel != original)
+        #expect(await peer.channel(Pairing.digest(two.token), for: snap, in: second, environment: .sandbox) == nil)
+        #expect(await peer.channel(id, for: snap, in: second, environment: .production) == nil)
+        let sent = await sender.sent
+        #expect(sent.filter { $0.target == "one-start" }.count == 2)
+        #expect(sent.filter { $0.target == "two-start" }.count == 1)
+        let live = try #require(sent.first?.request.payload.dictionary["aps"] as? [String: Any])
+        #expect((live["attributes"] as? [String: String])?["scope"] == scope)
+        let recovered = try DeviceStore(directory: folder)
+        #expect(await recovered.devices.isEmpty)
+        #expect(await peer.channel(id, for: snap, in: recovered, environment: .sandbox) == channel)
+        let resume = PushCoordinator(sender: sender, store: recovered, planner: await recovered.state.planner,
+                                     logger: Logger(label: "restarted"), direct: peer)
+        await resume.progress(snap, now: t0.addingTimeInterval(20))
+        await resume.dryerConfirmed("Dryer")
+        #expect(await sender.sent.count == sent.count)
+        await resume.handle(event(.paused), snapshot: nil)
+        let warning = try #require(await sender.sent.last)
+        #expect(warning.target == one.token)
+        #expect((warning.request.payload.dictionary["event"] as? [String: String])?["scope"] == scope)
+        #expect((warning.request.payload.dictionary["aps"] as? [String: Any])?["category"] == nil)
+        #expect(warning.request.collapseID?.count == 64)
+        _ = try await store.printerPreference(.init(scope: scope, deviceToken: two.token, enabled: true), for: b.id)
+        await resume.progress(snap, now: t0.addingTimeInterval(25))
+        let secondChannel = try #require(await peer.channel(Pairing.digest(two.token), for: snap, in: recovered, environment: .sandbox))
+        #expect(secondChannel != channel)
+        _ = try await store.printerPreference(.init(scope: scope, deviceToken: one.token, enabled: false), for: b.id)
+        #expect(await peer.channel(id, for: snap, in: recovered, environment: .sandbox) == nil)
+        await resume.progress(snap, now: t0.addingTimeInterval(30))
+        #expect(await sender.deleted == [channel])
+        try authorize(nil)
+        await resume.progress(snap, now: t0.addingTimeInterval(40))
+        #expect(await sender.deleted == [channel, secondChannel])
+        try authorize(.init(edit: true))
+        #expect(peer.key != scope)
+        await resume.progress(snap, now: t0.addingTimeInterval(50))
+        #expect(await sender.channelsMade == 3)
+        #expect(await home.channel(id, for: snap, in: store, environment: .sandbox) == original)
+        await store.retirePrinter(using: sender, now: t0.addingTimeInterval(60))
+        #expect(await store.devices.count == 2)
+        #expect(await home.channel(id, for: snap, in: store, environment: .sandbox) == nil)
+        #expect(await sender.deleted.last == original)
+    }
+
+    @Test func revokedFollowerGetsOnlyLastPermittedStateAfterOfflineCompletion() async throws {
+        let sender = FakeSender()
+        await sender.setChannelWorks()
+        let (_, store, root) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00001"))
+        let b = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00002"))
+        let user = PrinterPrincipal(kind: "proxy", credential: "test-bearer", canEdit: true)
+        func authorize(_ grant: PrinterRecord.Grant?) throws {
+            var machine = b
+            machine.grants[user.key] = grant
+            let manifest = PrinterManifest(legacyPrinterID: a.id, printers: [a, machine])
+            try JSONEncoder().encode(manifest).write(to: root.appendingPathComponent("printers.json"), options: .atomic)
+        }
+        try authorize(.init(edit: false))
+        let peer = DirectAudience(binding: .init(root: root, record: b, legacy: false), principal: user, phones: store)
+        let scope = try #require(peer.key)
+        let folder = root.appendingPathComponent(b.id)
+        let second = try DeviceStore(directory: folder)
+        let c = PushCoordinator(sender: sender, store: second, planner: .init(), logger: Logger(label: "B"), direct: peer)
+        for id in ["current", "revoked"] {
+            try await store.register(Device(token: id, environment: .sandbox, pushToStartToken: id + "-start"))
+            _ = try await store.printerPreference(.init(scope: scope, deviceToken: id, enabled: true), for: b.id)
+        }
+        let snap = try snapshot(.running, percent: 16)
+        await c.handle(event(.started), snapshot: snap, now: t0)
+        let current = try #require(await peer.channel(Pairing.digest("current"), for: snap, in: second, environment: .sandbox))
+        let revoked = try #require(await peer.channel(Pairing.digest("revoked"), for: snap, in: second, environment: .sandbox))
+        _ = try await store.printerPreference(.init(scope: scope, deviceToken: "revoked", enabled: false), for: b.id)
+        await sender.setUnreachable(true)
+        await c.handle(event(.finished), snapshot: try snapshot(.finish), now: t0 + 2)
+        #expect(await sender.deleted.isEmpty)
+        let disk = try DeviceStore(directory: folder)
+        #expect(await disk.state.retiring?.count == 2)
+        #expect(await disk.devices.isEmpty)
+        await sender.setUnreachable(false)
+        #expect(await disk.retirePrinter(using: sender, now: t0 + 45))
+        let ends = await sender.sent.filter { $0.kind == "broadcast" }
+        #expect(ends.count == 2)
+        for (channel, percent) in [(current, 100), (revoked, 16)] {
+            let first = try #require(ends.first { $0.target == channel })
+            let aps = try #require(first.request.payload.dictionary["aps"] as? [String: Any])
+            #expect(aps["event"] as? String == "end")
+            #expect((aps["content-state"] as? [String: Any])?["percent"] as? Int == percent)
+        }
+        #expect(Set(await sender.deleted) == Set([current, revoked]))
     }
 
     @Test func coordinatorWithoutAChannelUsesActivityTokens() async throws {
@@ -257,6 +455,132 @@ actor FakeSender: PushSender {
         let broadcasts = await sender.sent.filter { $0.kind == "broadcast" }
         #expect(broadcasts.count == 1) // once per environment, not per phone
         #expect((broadcasts[0].request.payload.dictionary["aps"] as? [String: Any])?["event"] as? String == "end")
+    }
+
+    @Test func restartDuringRolloverNeverBroadcastsANewJobOnTheOldChannel() async throws {
+        let sender = FakeSender()
+        await sender.setChannelWorks()
+        let (initial, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.register(Device(token: "phone", environment: .sandbox, pushToStartToken: "start"))
+        var snap = try snapshot(.running, layer: 92, percent: 90)
+        snap.jobName = "Box"
+        snap.taskID = "42"
+        var start = event(.started)
+        start.taskID = "42"
+        await initial.handle(start, snapshot: snap, now: t0)
+        let old = try #require(await store.state.channels[.sandbox])
+        var next = await store.state.planner
+        snap.layer = 1
+        snap.percent = 2
+        _ = next.handle(start, snapshot: snap, now: t0 + 100)
+        try await store.setPlanner(next, starting: true)
+        let disk = try DeviceStore(directory: dir)
+        #expect(await disk.state.channel(for: snap, environment: .sandbox) == nil)
+        let restarted = PushCoordinator(sender: sender, store: disk, planner: await disk.state.planner, logger: Logger(label: "restart"))
+        await sender.setUnreachable(true)
+        await restarted.progress(snap, now: t0 + 210)
+        let current = try #require(await disk.state.channel(for: snap, environment: .sandbox))
+        #expect(current != old)
+        #expect(await disk.state.retiring?.count == 1)
+        await sender.setUnreachable(false)
+        let again = try DeviceStore(directory: dir)
+        let reloaded = PushCoordinator(sender: sender, store: again, planner: await again.state.planner, logger: Logger(label: "retry"))
+        snap.percent = 39
+        await reloaded.progress(snap, now: t0 + 330)
+        let prior = await sender.sent.filter { $0.target == old }
+        #expect(prior.count == 1)
+        let end = try #require(prior.first?.request.payload.dictionary["aps"] as? [String: Any])
+        #expect(end["event"] as? String == "end")
+        #expect((end["content-state"] as? [String: Any])?["percent"] as? Int == 90)
+        #expect(await sender.deleted == [old])
+        #expect(await again.state.retiring?.isEmpty == true)
+        #expect(await sender.sent.filter { $0.target == current }.count == 1)
+    }
+
+    @Test func originalRetirementRetriesOnlyTheRunningActivityToken() async throws {
+        let sender = FakeSender()
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.register(Device(token: "phone", environment: .sandbox, pushToStartToken: "start"))
+        await c.handle(event(.started), snapshot: try snapshot(.running), now: t0)
+        try await store.register(Device(token: "phone", environment: .sandbox, activityToken: "activity"))
+        await sender.setUnreachable(true)
+        #expect(await !store.retirePrinter(using: sender, now: t0 + 5))
+        let disk = try DeviceStore(directory: dir)
+        #expect(await disk.devices.first?.activityToken == nil)
+        await sender.setUnreachable(false)
+        #expect(await disk.retirePrinter(using: sender, now: t0 + 65))
+        #expect(await disk.retirePrinter(using: sender, now: t0 + 80))
+        let ends = await sender.sent.filter { $0.target == "activity" }
+        #expect(ends.count == 1)
+        #expect((ends.first?.request.payload.dictionary["aps"] as? [String: Any])?["event"] as? String == "end")
+        #expect(await sender.deleted.isEmpty)
+        #expect(await disk.devices.map(\.token) == ["phone"])
+    }
+
+    @Test(arguments: [true, false])
+    func failedFinishSurvivesRestartAndRemoval(onChannel: Bool) async throws {
+        let sender = FakeSender()
+        if onChannel { await sender.setChannelWorks() }
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.register(Device(token: "phone", environment: .sandbox, pushToStartToken: "start"))
+        await c.handle(event(.started), snapshot: try snapshot(.running), now: t0)
+        try await store.register(Device(token: "phone", environment: .sandbox, activityToken: "activity"))
+        await sender.setUnreachable(true)
+        await c.handle(event(.finished), snapshot: try snapshot(.finish), now: t0 + 4)
+        #expect(await sender.deleted.isEmpty)
+        #expect(await !store.retirePrinter(using: sender, now: t0 + 5))
+        let disk = try DeviceStore(directory: dir)
+        #expect(await disk.devices.first?.activityToken == nil)
+        await sender.setUnreachable(false)
+        #expect(await disk.retirePrinter(using: sender, now: t0 + 65))
+        #expect(await disk.retirePrinter(using: sender, now: t0 + 80))
+        let ends = await sender.sent.filter { $0.target == "activity" || $0.kind == "broadcast" }
+        #expect(ends.count == 1)
+        let first = try #require(ends.first)
+        #expect(first.target == (onChannel ? "chan-sandbox-1" : "activity"))
+        let aps = try #require(first.request.payload.dictionary["aps"] as? [String: Any])
+        #expect(aps["event"] as? String == "end")
+        #expect((aps["content-state"] as? [String: Any])?["percent"] as? Int == 100)
+        #expect(aps["dismissal-date"] as? Int == Int(t0.timeIntervalSince1970) + 4 + 1800)
+        #expect(await sender.deleted == (onChannel ? ["chan-sandbox-1"] : []))
+        #expect(await disk.devices.map(\.token) == ["phone"])
+    }
+
+    @Test func retryOfALateTokenCannotEndTheNextPrint() async throws {
+        let sender = FakeSender()
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.register(Device(token: "phone", environment: .sandbox, pushToStartToken: "start"))
+        await c.handle(event(.started), snapshot: try snapshot(.running), now: t0)
+        await c.handle(event(.finished), snapshot: try snapshot(.finish), now: t0 + 10)
+        let late = Device(token: "phone", environment: .sandbox, activityToken: "old")
+        try await store.register(late)
+        await sender.setUnreachable(true)
+        await c.registered(late, now: t0 + 12)
+        await sender.setUnreachable(false)
+        await c.handle(event(.started), snapshot: try snapshot(.running), now: t0 + 20)
+        // Rotation of the push-to-start token can repost data from the previous activity.
+        try await store.register(late)
+        await c.registered(late, now: t0 + 21)
+        #expect(await store.devices.first?.activityToken == nil)
+        try await store.register(Device(token: "phone", environment: .sandbox, activityToken: "new"))
+        try await store.register(late)
+        await c.registered(late, now: t0 + 22)
+        await c.registered(Device(token: "phone", environment: .production, activityToken: "new"), now: t0 + 23)
+        #expect(await store.devices.first?.activityToken == "new")
+        let disk = try DeviceStore(directory: dir)
+        #expect(await disk.flushRetirements(using: sender, now: t0 + 65))
+        let after = try DeviceStore(directory: dir)
+        try await after.register(late)
+        #expect(await after.devices.first?.activityToken == "new")
+        let sent = await sender.sent.filter { $0.target == "old" || $0.target == "new" }
+        #expect(sent.map(\.target) == ["old"])
+        let aps = try #require(sent.first?.request.payload.dictionary["aps"] as? [String: Any])
+        #expect(aps["event"] as? String == "end")
+        #expect((aps["content-state"] as? [String: Any])?["percent"] as? Int == 100)
     }
 
     @Test func eachPrintGetsItsOwnChannel() async throws {

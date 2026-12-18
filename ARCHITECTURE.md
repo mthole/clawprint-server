@@ -9,11 +9,27 @@ Home Assistant ────┘                │    └────── FTPS 
 
 On Linux amd64 and arm64, the Swift service publishes the single HTTPS port. The camera container shares the service’s network namespace and listens on loopback. The go2rtc API and RTSP re-serving stay private.
 
+## Printers in one installation
+
+The development server runs up to four H2Cs in one process, with one listening port, TLS identity, pairing store and private go2rtc container. Each printer has its own MQTT session, state, event history, camera buffer, usage worker, inventory and drying policy. The server has no selected printer. The browser chooses in the tab, the phone chooses in its own navigation and Home Assistant polls each authorized device.
+
+```text
+iPhone  ──────────────┐                  ┌─ printer A ─ MQTT, 3MF, ledger, alerts
+Browser ──────────────┼─ HTTPS ─ grants ─┤
+Home Assistant ───────┘                  └─ printer B ─ MQTT, 3MF, ledger, alerts
+                               one loopback go2rtc ── camera A / camera B
+```
+
+- `GET /v2/printers` lists only granted machines. The installation UUID and immutable printer UUID form the address. Names can change or repeat. `GET /v2/printers/{id}/state` returns a status, permissions and a review token. Commands, dismissals and filament changes must include the reviewed `X-Clawprint-Target`. A different job, connection or grant invalidates it. Inventory changes also check the revision. Scoped responses identify the printer with `X-Clawprint-Printer`.
+- `GET /watch/printers` and `GET /ha/printers` use their own credentials and projections. Each client follows its own scoped status and camera URLs. A browser editor must still prepare and confirm every change. Legacy paths remain pinned to the original ID, even after removal.
+- Pairing gives access to the original. Additional grants are bound to individual credential hashes. Renewing a client credential requires new grants. On advanced installations using a shared bearer, `proxy` represents **all** holders of that bearer. It cannot isolate people who share it.
+- The operator serializes configuration changes in the data volume. Grants are read on demand. Changing a connection or a feature policy refreshes the service and camera sidecar together. A runtime checks its record and current grant before delivery. A missing device or grant fails closed. See the [operator guide](QUICKSTART.md#add-a-second-printer).
+
 ## Shared video
 
-All Clawprint clients use the same named go2rtc source. It opens one RTSPS connection shared by all downstream viewers. One reader drains the H.264 transport stream into a bounded memory buffer, splits at keyframes and uses presentation timestamps for duration. The phone and web dashboard receive relative HLS playlists with the same immutable media segments. One slow browser or a retry can’t drain another viewer’s data. Each request is authorized independently. Home Assistant can consume the same bytes as a continuous MPEG-TS response over HTTPS. Still requests share a short-lived frame cache.
+All viewers of the same printer use its own named go2rtc source. It opens one RTSPS connection shared by all downstream viewers. One reader drains the H.264 transport stream into a bounded memory buffer, splits at keyframes and uses presentation timestamps for duration. The phone and web dashboard receive relative HLS playlists with the same immutable media segments. One slow browser or a retry can’t drain another viewer’s data. Each request is authorized independently. Home Assistant can consume the same bytes as a continuous MPEG-TS response over HTTPS. Still requests share a short-lived frame cache.
 
-By default the reader winds down after eight seconds without viewers. The `printing` mode holds it open while fresh telemetry indicates an active or paused job. The `always` mode continuously requests video and backs off after failures. A viewer can retry immediately. The in-memory ring is limited to 14 segments and 24 MiB. The sidecar releases the printer camera when its consumers are gone. A preloaded Home Assistant camera, a thumbnail refresh or a still for an event can also open the camera. Other software pointed directly at the H2C still makes its own connections.
+By default the reader winds down after eight seconds without viewers. The `printing` mode holds it open while fresh telemetry indicates an active or paused job. The `always` mode continuously requests video and backs off after failures. A viewer can retry immediately. Each printer’s in-memory ring is limited to 14 segments and 24 MiB. The sidecar releases the printer camera when its consumers are gone. A preloaded Home Assistant camera, a thumbnail refresh or a still for an event can also open the camera. Other software pointed directly at the H2C still makes its own connections.
 
 ## Interfaces
 
@@ -56,6 +72,14 @@ Clawprint 0.2 builds 4–7 use the same beta host as server 0.2.1 and later. The
 4. The server sends signed event and progress messages to `https://clawprint-push.crashprone.com/v1/send` in a separate task. Messages use random IDs and a limited set of structured fields. The hosted service constructs Apple payloads, rejects replays and manages a separate activity channel for each participating phone. Only that phone can retrieve its channel from the local status endpoint.
 5. Server restarts restore subscriptions from the data volume. Removing a pairing blocks new sends. Local monitoring, video and controls work independently of internet delivery. See [privacy and retention](SECURITY.md#optional-notifications).
 
+### Per-printer delivery in the preview
+
+The app reads and changes its own subscription with `POST /v2/printers/{id}/notifications`. An extra printer requires both a current grant and explicit opt-in. A phone can follow an additional printer while silencing the original. A topic override affects only that phone and printer. Removing the override restores its per-phone defaults.
+
+The hosted relay accepts a signed list of opaque topics through the phone’s enrollment. Each extra topic derives from a specific printer, pairing and grant. Runs and channels are independent. Revoking and regranting access creates a new topic. The relay must support this enrollment before the app can opt into a second machine. Status and video work independently.
+
+Advanced installations with direct APNs use an installation-specific Keychain proof and increasing request sequence to carry choices across a token change. Only the proof digest is stored by the server. Sign-out invalidates the registration. A direct notification action must match both the installation and printer, and the app verifies current permissions and task identity. Unbound legacy actions require review in the app.
+
 ### Per-phone choices and first-layer timing
 
 Starting with 0.6, `GET /v1/state` advertises `supportsAlertOptions` when a phone can read and save its alert choices. Send an authenticated `POST /v1/notification-options` with `{}` to read, or `{"options":{"muted":["firstLayer","runoutNotice"]}}` to replace the muted set. The result is the saved options. The public server uses the authenticated phone pairing. It rejects an explicit device token, browser sessions, camera and Home Assistant credentials. The direct APNs installation additionally needs its existing registration in the body.
@@ -69,6 +93,15 @@ The wire name `firstLayerDone` is unchanged. The first-layer prompt needs live r
 The stable Compose project name is `clawprint`. Keep the same Docker host, project name, volumes and hidden `.env` when updating. Record customizations, stop the previous release, back up the volumes privately, and copy the new installer files alongside the existing `.env`. Start the new version and verify with `./clawprint doctor --camera`. Avoid two active relays for one printer. Keep the previous installer and volume backups until verified.
 
 To inspect an existing inventory in isolation, use the image’s `check-data` command with the data volume mounted **read-only** at `/data` and Docker networking disabled. It validates inventory and notification state and reports aggregate counts. It cannot verify camera, push delivery or the actual printer. Never publish a volume backup.
+
+### Moving from 0.6.0
+
+The preview migrates the original printer on first startup. Its registry lives in `/data/printers.json`, with separate state directories under `/data/printers/{id}/`. It preserves the original TLS identity, pairing, history, subscriptions and balances. Printer codes stay in the separate `printer` volume. The migration can resume after interruption. Never run both server versions against the same volumes.
+
+1. Build the preview image in a separate checkout on the same host. Between jobs, stop the old stack with `./clawprint stop`. Make a private, restorable snapshot of both Docker volumes (`clawprint_data` and `clawprint_printer` with default Compose names) plus the installer folder and hidden `.env`. Check your actual volume names first.
+2. Copy the old `.env` into the preview folder with its permissions intact. Preserve the Compose project name. Review any custom volume mounts, image overrides and proxy changes. Use `./clawprint start` in the new directory. Setup is for first-time installation or reconfiguration.
+3. Before changing inventory, running a print or granting access, check `./clawprint printers`, `./clawprint doctor --camera`, the existing phone pairing and the original roll balances. Then follow the [setup guide](QUICKSTART.md#add-a-second-printer).
+4. If verification fails, stop the preview and restore the matching snapshot and old folder together before restarting the old version. Once balances, permissions or jobs have changed, preserve the current data and reconcile those changes before any restore. Starting an older version on an upgraded volume can silently use stale records.
 
 ## Verifying the Studio helper
 

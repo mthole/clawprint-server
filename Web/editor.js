@@ -29,7 +29,9 @@ const editorUI = (() => {
     issue('result',message);
     noticeTimer=setTimeout(()=>issue('result',''),failed?8000:4500);
   }
+  let sessionVersion=0;
   function reset() {
+    ++sessionVersion;
     ticket=null;
     current=null;
     previousAlertKey=previousControls=null;
@@ -42,16 +44,18 @@ const editorUI = (() => {
   }
   function configureRole() {
     const edit=current?.access==='editor';
-    text('access-title',edit?'Editor access':'Enable editing');
+    const scopedViewer=selectedSummary && !selectedSummary.legacy && !edit;
+    text('access-title',edit?'Editor access':scopedViewer?'View only':'Enable editing');
     text('access-info',edit?
       'This browser can manage spool balances and alerts, plus any printer controls enabled on the server. Sign out to remove access.':
       'Run this in the Clawprint folder on your server. Your current session will stay view only until you enter an editor code.');
-    $('upgrade').hidden=$('upgrade-btn').hidden=edit;
-    $('access-dialog').querySelector('[data-close]').textContent=edit?'Done':'Cancel';
+    if (scopedViewer) text('access-info','To edit this printer, pair an editor and grant it access from the server. Your other printers keep their own permissions.');
+    $('upgrade').hidden=$('upgrade-btn').hidden=edit || !!scopedViewer;
+    $('access-dialog').querySelector('[data-close]').textContent=edit || scopedViewer?'Done':'Cancel';
     $('edit-code').value='';
     issue('upgrade-error','');
     $('access-dialog').showModal();
-    if (!edit) $('edit-code').focus();
+    if (!edit && !scopedViewer) $('edit-code').focus();
   }
   function bind() {
     for(const role of ['viewer','editor']) $('choose-'+role).onclick=()=>selectRole(role);
@@ -82,9 +86,15 @@ const editorUI = (() => {
     $('do-action').onclick=confirmAction;
     $('configure').addEventListener('close',()=>{ $('inputs').replaceChildren(); $('config-form').onsubmit=null; });
   }
-  async function edit(step,body) {
-    const res=await fetch('/watch/edit/'+step,{
-      method:'POST',headers:{'Content-Type':'application/json','X-Clawprint-Editor':'1'},
+  async function edit(step,body,target=current?.target) {
+    const headers={'Content-Type':'application/json','X-Clawprint-Editor':'1'};
+    if (selectedSummary) {
+      if (!target || current?.printerID!==selectedSummary.id || current?.target!==target)
+        throw new Error('The printer changed. Review the action again.');
+      headers['X-Clawprint-Target']=target;
+    }
+    const res=await fetch(watchRoot+'/edit/'+step,{
+      method:'POST',headers,
       body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(8500)
     });
     if(res.status===403) throw new Error('Editor access is unavailable. Check this browser’s pairing.');
@@ -103,6 +113,7 @@ const editorUI = (() => {
   }
   async function prepare(data) {
     if(busy || $('review').open) return;
+    const version=sessionVersion;
     const origin=document.querySelector('dialog[open]');
     const errorID=origin?.id==='configure'?'config-error':null;
     if(errorID) issue(errorID,'');
@@ -110,9 +121,12 @@ const editorUI = (() => {
     try {
       if(!current?.editor || !data.version || data.version!==current.editor.version)
         throw new Error('Status changed. Reopen the control and try again.');
-      const prepared=await edit('prepare',data);
-      if(!paired || (origin&&!origin.open) || !current?.editor) return;
-      ticket=prepared.id;
+      const target=current.target;
+      const prepared=await edit('prepare',data,target);
+      if(version!==sessionVersion || !paired || (origin&&!origin.open) || !current?.editor) return;
+      if (target!==current.target) throw new Error('Status changed. Reopen the control and try again.');
+      ticket={id:prepared.id,target};
+      issue('action-printer',prepared.printer||'');
       text('action-title',prepared.prompt.title);
       text('action-detail',prepared.prompt.detail);
       text('do-action',prepared.prompt.confirm);
@@ -122,6 +136,7 @@ const editorUI = (() => {
       $('review').showModal();
       $('cancel-action').focus();
     } catch(error) {
+      if(version!==sessionVersion) return;
       if(errorID) issue(errorID,messageFor(error));
       else if(origin?.open) issue('roll-error',messageFor(error));
       else brief(messageFor(error),true);
@@ -130,12 +145,12 @@ const editorUI = (() => {
   }
   async function confirmAction() {
     if(busy || !ticket) return;
-    const id=ticket;
+    const {id,target}=ticket;
     ticket=null;
     busy=true;
     $('do-action').disabled=$('cancel-action').disabled=true;
     try {
-      const result=await edit('confirm',{id});
+      const result=await edit('confirm',{id},target);
       for (const name of ['review','configure','details']) $(name).close();
       brief(result.sent?'Command sent. Waiting for the printer to report the change.':'Filament saved.');
     } catch(error) {
@@ -200,6 +215,11 @@ const editorUI = (() => {
   function update(data) {
     const prev=current;
     current=data;
+    if (ticket && (ticket.target!==data.target || !data.editor)) {
+      ticket=null;
+      $('do-action').disabled=true;
+      issue('action-error','The printer status changed. Close and review the action again.');
+    }
     const access=data.access==='editor';
     const priv=data.editor;
     const p=data.printer;

@@ -13,6 +13,12 @@
 - The `data` volume stores the certificate and key, pairing hashes, filament state, local job metadata, events and event snapshots. Snapshot retention is approximately one day, with cleanup on use or restart. Event history and inventory persist. The optional FTPS worker keeps print archives in memory. No photos or credentials are bundled with the installer.
 - Rotate the one-year certificate before expiry or when changing the host address. `./clawprint rotate` replaces it, unpairs phones and revokes browser, camera and Home Assistant access. Retired identity files remain in the protected data volume for operator recovery. Update the LAN code on the printer if it was disclosed, then run setup again.
 
+## Multiple printers in the preview
+
+All newly paired clients can see the original machine within their role. Access to each additional machine is opt-in for each credential. A read grant never authorizes edits or printer commands. Granting `--edit` to a phone or editor allows inventory changes and any controls enabled by policy. A shared proxy bearer represents one principal. Anyone who holds it shares its grants.
+
+Disabling a printer suspends access and monitoring. Removing it retires its identifier and grants and removes its installer-managed access code. Its historical records remain in the data volume. These actions send no physical stop command. Protect backups, including those made before migration. For a lost phone or browser, revoke its entire credential.
+
 ## Viewer access
 
 - Browser codes work once for five minutes. Verify the server’s HTTPS certificate fingerprint against your terminal before entering a code. The browser receives a Secure, HttpOnly, SameSite=Strict cookie for up to 30 days. Users with access to that browser profile can see live video, the current job name, temperatures and spool details. Sign out when sharing a computer.
@@ -32,6 +38,7 @@ The helper reads local single-plate Studio archives and sends only the title has
 Pairing alone does not enroll a phone. When you opt in, the app verifies this installation with Apple App Attest and registers its Apple notification tokens directly with the Clawprint relay at `clawprint-push.crashprone.com`. Your server signs requests for the public key associated with that pairing. The public installer has no Apple signing key. No inbound internet service is required.
 
 - The relay receives a per-pairing public key, proof of app authenticity, Apple routing tokens, random event and print identifiers, event type and time, and optional progress, layer count and estimated finish. It constructs the messages that Apple delivers. Apple and the HTTPS edge provider process network traffic, which can include IP addresses.
+- In the multi-printer preview, the relay also receives an opaque identifier for each extra printer followed by a phone. Revoking its grant invalidates that identifier. Delivery cleanup can retain an encrypted channel and the last progress values for up to a day to retry ending a Live Activity after an outage.
 - Printer names and serial numbers, job names, print files, LAN codes, pairing credentials, camera data and commands are excluded from this protocol. The alert text is generic. Consider hiding Lock Screen previews on a shared device.
 - The service encrypts delivery tokens and Live Activity channels at rest. It retains short-lived delivery identifiers to suppress duplicates. Disabling a phone clears its delivery targets when the relay receives the revocation. Verification records expire after 90 days without renewal. Open Clawprint on your home network periodically to renew.
 - Turn off **Print notifications** in the app to opt out, or revoke a lost phone on your server. A disconnected server may be unable to notify the relay of a revocation. Previously queued alerts can still arrive. Blocking relay use with `./clawprint notifications off` pauses sending for the whole server and preserves existing choices.

@@ -107,6 +107,10 @@ def boot():
     one, two = catalog["printers"]
     assert one["id"] == a and two["id"].startswith(b)
     b = two["id"]
+    listing = t.operator("printers", "list", "--full").decode()
+    assert [row.split()[0] for row in listing.splitlines()] == [a, b]
+    assert all(private not in listing for private in (second, addr, "EXAMPLEH2C"))
+    rejected("printers", "list", "--typo")
     assert one["label"] != two["label"] and one["name"] == two["name"] == "Lab H2C"
     assert not any(two[k] for k in ("legacy", "writable", "controls", "usage", "notifications"))
     assert not any(s in str(catalog) for s in (second, addr, "EXAMPLEH2C", "grant", "serial"))
@@ -261,6 +265,8 @@ def jobs(a, b, phone, editor, viewer, ha, camera, principals):
     confirm(b, {**headers, "X-Clawprint-Target": status(b)["target"]}, ticket, 409)
     assert not deliveries("fixture") and not deliveries("fixture-b")
     headers, ticket = plan(b, "pause")
+    # Reapplying the same grant must not silently break alert consent or a reviewed action.
+    assert b"already in place" in t.operator("printers", "grant", b, principals[1], "--edit")
     confirm(b, headers, ticket, 202)
     confirm(b, headers, ticket, 409)
     until(lambda: deliveries("fixture-b"), lambda ds: ds == ["pause"], "pause on B only")
@@ -338,6 +344,7 @@ def lifecycle(a, b, phone, editor, viewer, ha, camera, principals, extra):
                       ("/ha/status", ha), ("/live/frame.jpeg", camera), (f"{BROWSER}/{a}/status", editor)]:
         web.fetch(path, who, 404)
     assert get(f"{PHONE}/{b}/state", phone)["status"]["filament"]["rolls"][BAY]["grams"] == 351
+    assert t.compose("exec", "-T", "camera", "test", "-f", "/printer/original-off") == b""
     print("PASS • original disabled, old URLs refuse access while renamed B keeps its identity", flush=True)
     t.operator("printers", "enable", a)
     t.operator("printers", "remove", b)
@@ -362,6 +369,18 @@ def lifecycle(a, b, phone, editor, viewer, ha, camera, principals, extra):
     web.fetch(f"{LIVE}/{other['id']}/frame.jpeg", camera, 404)
     web.fetch(f"{PHONE}/{b}/state", phone, 404)
     print("PASS • re-adding a removed serial creates a private, uncharged identity with no inherited grants", flush=True)
+    t.operator("printers", "remove", a)
+    restart()
+    assert t.compose("exec", "-T", "server", "test", "!", "-f", "/printer/code") == b""
+    assert t.compose("exec", "-T", "camera", "test", "-f", "/printer/original-off") == b""
+    assert [p["id"] for p in get(PHONE, phone)["printers"]] == [other["id"]]
+    web.fetch("/v1/state", phone, 404)
+    web.fetch(first_path, {}, 404)
+    current = PHONE + "/" + other["id"]
+    until(lambda: get(current + "/state", phone)["status"], lambda x: x["online"], "surviving device")
+    rejected("printers", "enable", a)
+    rejected("usage", a, other["id"], data=b"[]")
+    print("PASS • retiring the original erases its managed code and cannot retarget an old URL", flush=True)
 
 
 def check(a, b, phone, editor, viewer, ha, camera, principals, extra):

@@ -71,6 +71,46 @@ Open Clawprint on the same network, choose **Scan pairing code**, allow Camera a
 
 If scanning is awkward, maximize Terminal before running the command again. An 80-column window with 40 visible lines gives the code room to fit. Keep codes out of messages and screenshots.
 
+## Add a second printer
+
+The multi-printer preview supports up to four H2Cs with one server, one camera sidecar and one pairing per phone or browser. Run these commands in the preview folder on the server. The 0.6.0 download predates these commands.
+
+1. Pair your phone or browser and verify the original machine. **Every new pairing can see the original printer.** Use separate credentials for each person, browser and integration.
+2. Run `./clawprint printers add`. Enter the second printer’s private IPv4 address, serial, display name and LAN code at the prompts. The code stays hidden. Clawprint verifies the printer and briefly reconnects all monitoring. Printing continues.
+3. Run the three listing commands below. Copy the new printer’s short ID and the client ID you want to authorize. The new machine starts with zero grants, controls and file accounting off, and camera video on demand.
+4. Grant access, then reload the dashboard. Confirm the name, video, AMS configuration and temperatures against the intended printer. If the names match, use the short identifying suffix in the overview to tell them apart.
+
+```sh
+./clawprint printers
+./clawprint devices
+./clawprint viewers
+```
+
+For example, if the new printer is `2a4c181e` and the phone is `a2c7c6f59a48`, grant the phone read-only access like this.
+
+```sh
+./clawprint printers grant 2a4c181e a2c7c6f59a48
+```
+
+Reuse the command with a browser ID such as `web-eed31cd40abe`, an editor ID, or the name of an existing integration such as `ha-home`. Only a phone or an editor can receive `--edit`. A grant takes effect without a restart. Revoking and regranting access requires fresh notification consent. Repeating an unchanged grant leaves current consent intact.
+
+| Goal | Example command |
+| --- | --- |
+| Allow this phone to edit inventory and use enabled controls | `./clawprint printers grant 2a4c181e a2c7c6f59a48 --edit` |
+| Remove only this phone’s access to that printer | `./clawprint printers revoke 2a4c181e a2c7c6f59a48` |
+| Rename the printer | `./clawprint printers rename 2a4c181e "Workshop"` |
+| Update its IP or LAN code for the same serial | `./clawprint printers update 2a4c181e` |
+| Keep its camera ready during jobs | `./clawprint printers camera-mode 2a4c181e printing` |
+| Pause monitoring and later reconnect | `./clawprint printers disable 2a4c181e` and `./clawprint printers enable 2a4c181e` |
+
+**Controls and accounting.** The top-level `./clawprint controls on` and `./clawprint usage on` switches affect the original printer and set the maximum access for the installation. For each additional machine, you must also opt in with `./clawprint printers controls 2a4c181e on` or `./clawprint printers usage 2a4c181e on`. Turning a top-level switch off blocks that feature everywhere. Turning it back on restores existing per-printer choices. Configure drying and deductions separately on the printer’s own screen. Settings and connection changes briefly restart monitoring for all printers.
+
+**On the phone and web.** Pick a printer in the overview. The star marks your favorite, and the phone widget follows that choice. Each browser tab keeps its own printer. In the matching iPhone preview, choose which additional printers can send updates. Check the server and app versions if an older client only shows the original.
+
+**Home Assistant.** Grant its existing reader access to each additional printer and use the [multi-printer integration](https://github.com/mthole/clawprint-homeassistant/tree/feature/multiple-printers). It keeps the original entities and adds devices as they appear. For a camera-only reader, grant its ID (for example `camera-homeassistant`), run `./clawprint printers list --full` and use `/live/printers/UUID/stream.ts` and `/live/printers/UUID/frame.jpeg` on the same HTTPS origin. Replace `UUID` with the entire ID. Keep the existing Basic credentials in their dedicated fields.
+
+**Retiring a printer.** Choose `disable` for a temporary pause. `./clawprint printers remove 2a4c181e` permanently retires that ID and its grants. Local history stays on disk. Re-adding a removed machine starts a new history and requires new grants. Neither command stops a print or a dryer. Check the physical machine first. Legacy links always refer to the original printer and become unavailable when it is disabled or removed.
+
 ## First test
 
 1. Check the printer name, job state and temperatures against the printer.
@@ -149,11 +189,13 @@ Start this in a terminal on your Mac **before sending a new print**.
 python3 studio.py --follow print-box
 ```
 
+If you have more than one printer, target the one receiving this job. For example, use `python3 studio.py --follow print-box --printer 2a4c181e`. Use a single destination for a Studio session and stop the helper before switching printers. For a one-off estimate, pass the printer ID to `./clawprint import-slice 2a4c181e` on the server. The server rejects ambiguous imports and never redirects an unqualified import to a replacement printer.
+
 Leave that terminal open. The helper checks new local Studio slices, waits for a stable file and forwards small estimates to the standard `clawprint-server-1` container. It uses noninteractive SSH with an already verified host key. Use `--container NAME` if your server container has a different name. Press Control-C to stop. Nothing is scheduled or installed in the background.
 
 ### Send one estimate
 
-Once the print has started, run this on the computer with the original sliced file. This example assumes you extracted the installer under your Linux home directory.
+Once the print has started, run this on the computer with the original sliced file. Replace the folder with the directory containing your server’s installer or development checkout. Include the destination ID for a multi-printer server.
 
 ```sh
 python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.6.0 && ./clawprint import-slice'

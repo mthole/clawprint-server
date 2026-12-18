@@ -54,9 +54,13 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        PRINTER_ACCESS_CODE="$$(cat /printer/code)"
-        export PRINTER_ACCESS_CODE
-        cp /config/go2rtc.yaml /tmp/clawprint.yaml
+        if [ -f /printer/original-off ]; then
+          sed '/^  printer:/d' /config/go2rtc.yaml > /tmp/clawprint.yaml
+        else
+          PRINTER_ACCESS_CODE="$$(cat /printer/code)"
+          export PRINTER_ACCESS_CODE
+          cp /config/go2rtc.yaml /tmp/clawprint.yaml
+        fi
         if [ -f /printer/sources ]; then
           while read -r key host; do
             case "$$key" in *[!a-f0-9-]*|'') exit 1;; esac

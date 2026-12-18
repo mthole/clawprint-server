@@ -104,6 +104,19 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 studio.ssh_command("box", value)
 
+    def test_follow_target_is_a_single_opaque_id(self):
+        base = studio.ssh_command("server", "clawprint-server-1")
+        for printer in ["8a3d29bc", "8a3d29bc-a13f-4020-a143-123456789abc"]:
+            self.assertEqual(studio.ssh_command("server", "clawprint-server-1", printer), base + [printer])
+        for invalid in ["", "H2C", "-oStrictHostKeyChecking=no", "../file", "ABCDEF12", "12345678 run",
+                        "12345678;exit", "12345678\n", "12345678-", "012345678", "a0b0c0d0$VAR"]:
+            with self.assertRaises(ValueError):
+                studio.ssh_command("server", "clawprint-server-1", invalid)
+        for flags in [["--printer", "8a3d29bc"], ["--follow", "server", "--printer", "8a3d29bc", "--printer", "12345678"]]:
+            with patch.object(sys, "argv", ["studio.py", *flags]), patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    studio.main()
+
     def test_follow_expiration_and_fail_closed_on_ambiguous_slices(self):
         when = self.path.stat().st_mtime
         calls = []

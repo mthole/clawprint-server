@@ -268,6 +268,10 @@ def diagnose(camera):
     check_certificate()
     get("/health")
     print("HTTPS service OK • certificate pinned")
+    first = original()
+    if first and not first["enabled"]:
+        print("The original printer is inactive. Use ./clawprint printers to list the other printers.")
+        return
     token = secrets.token_hex(32)
     device = PAIR / ("device-" + digest(token))
     try:
@@ -294,10 +298,21 @@ def diagnose(camera):
         device.unlink(missing_ok=True)
 
 
+def original():
+    if (DATA / "printers.json").is_file():
+        from printers import load
+        catalog = load()
+        return next(p for p in catalog["printers"] if p["id"] == catalog["legacyPrinterID"])
+    return {}
+
+
 def main(args):
     cmd = args[0] if args else "serve"
     if cmd == "init":
         check_host()
+        first = original()
+        if first.get("removed") or (first and first["serialDigest"] != digest(ENV["PRINTER_SERIAL"].upper())):
+            stop("Setup cannot reassign the original printer. Use ./clawprint printers add.")
         secret = sys.stdin.readline(129).strip()
         if not re.fullmatch("[A-Za-z0-9]{8,32}", secret):
             stop("Expected the alphanumeric LAN access code shown on the printer.")
@@ -307,7 +322,7 @@ def main(args):
             certificate()
         if ENV.get("CLAWPRINT_PAIRING") == "1" and not ENV.get("CLAWPRINT_TLS"):
             stop("Pairing requires TLS. Use the release Compose configuration.")
-        if not CODE.is_file() and not (ENV.get("CLAWPRINT_PROXY") == "1" and
+        if not CODE.is_file() and not original().get("removed") and not (ENV.get("CLAWPRINT_PROXY") == "1" and
                                        "PRINTER_ACCESS_CODE_FILE" not in ENV and ENV.get("PRINTER_ACCESS_CODE")):
             stop("Run ./clawprint setup to configure LAN access.")
         from printers import camera_sources
@@ -319,6 +334,8 @@ def main(args):
             subprocess.Popen([sys.executable, "/app/usage.py"], env=worker)
         os.execv("/app/clawprint-server", ["clawprint-server"])
     elif cmd == "usage":
+        if len(args) > 2:
+            stop("Choose at most one printer ID.")
         if ENV.get("CLAWPRINT_USAGE") != "1":
             stop("Enable filament usage before supplying a slice.")
         from printers import load, pick

@@ -9,6 +9,7 @@ enum RelayFailure: Error, Equatable { case unavailable, refused, limited, disabl
 
 struct RelayReceipt: Codable, Sendable {
   var channel: String?
+  var scope: String?
 }
 
 struct RelayEnvelope: Codable, Sendable {
@@ -21,6 +22,7 @@ struct RelayEnvelope: Codable, Sendable {
 /// free-form text, a filename, a camera link, a command, or any LAN credential.
 struct RelayMessage: Codable, Sendable {
   var kind: String
+  var scope: String?
   var id = UUID()
   var at = Int(Date.now.timeIntervalSince1970)
   var eventID: UUID?
@@ -101,11 +103,27 @@ public actor NotificationRelay {
   }
 
   private struct Subscription: Codable {
+    var scope: String?
     var channel: String?
     var joined: UUID?
+    var suspended: Bool?
+    var expired: Bool?
+    var revision: UUID?
+    var override: AlertOptions?
+    var retryAt: Date?
+  }
+
+  /// Persist only the old subscription's opaque routing identifiers. A retry can
+  /// end that run or forget that grant, never cancel a newly started activity.
+  private struct Retirement: Codable, Equatable {
+    let device: String
+    let kind: String
+    var scope: String?
+    var run: UUID?
   }
 
   private struct State: Codable {
+    var pending: [UUID: Retirement]?
     var subscriptions: [String: Subscription] = [:]
     // Local to a pairing, independent of consent and the current activity channel.
     var options: [String: AlertOptions]?
@@ -117,9 +135,13 @@ public actor NotificationRelay {
   private let directory: URL
   private let file: URL
   private let transport: any RelayTransport
+  private let binding: PrinterScope?
+  private let enrollment: NotificationRelay?
   private var state: State
   private let logger = Logger(label: "notifications")
   private var reconciled = false
+  private var draining = false
+  private var retryAfter = Date.distantPast
 
   public enum Input: Sendable {
     case event(PrinterEvent, PrinterSnapshot?)
@@ -155,7 +177,11 @@ public actor NotificationRelay {
     try self.init(directory: directory, transport: HostedRelay(), installation: installation)
   }
 
-  init(directory: URL, transport: any RelayTransport, installation: URL? = nil) throws {
+  init(directory: URL, transport: any RelayTransport, installation: URL? = nil,
+       binding: PrinterScope? = nil, enrollment: NotificationRelay? = nil) throws {
+    guard (binding == nil) == (enrollment == nil), binding?.legacy != true else { throw RelayFailure.disabled }
+    self.binding = binding
+    self.enrollment = enrollment
     self.directory = (installation ?? directory).appendingPathComponent("pairing")
     self.file = directory.appendingPathComponent("relay-state.json")
     self.transport = transport
@@ -195,7 +221,7 @@ public actor NotificationRelay {
   func settings(_ token: String) throws -> Settings {
     let device = Pairing.digest(token)
     guard paired(device) else { throw RelayFailure.disabled }
-    return Settings(route: try route(device), enabled: state.subscriptions[device] != nil)
+    return Settings(route: try route(device), enabled: active(device))
   }
 
   func notificationOptions(for token: String, updating options: AlertOptions?) throws -> AlertOptions {
@@ -213,18 +239,110 @@ public actor NotificationRelay {
     return options
   }
 
+  private func active(_ device: String) -> Bool {
+    paired(device) && state.subscriptions[device] != nil && state.subscriptions[device]?.expired != true
+  }
+
+  private func present(_ device: String) -> Bool { state.subscriptions[device] != nil }
+
+  func needsRenewal(_ token: String) -> Bool {
+    state.subscriptions[Pairing.digest(token)]?.expired == true
+  }
+
+  private func defaults(_ device: String) -> AlertOptions {
+    state.options?[device] ?? AlertOptions()
+  }
+
+  private func approvedScope(_ device: String) -> String? {
+    binding?.notificationScope(principal: Pairing.digest("device-" + device))
+  }
+
+  private func valid(_ device: String, expected: String?) async -> Bool {
+    guard paired(device) else { return false }
+    guard let enrollment else { return expected == nil }
+    guard let expected, await enrollment.active(device) else { return false }
+    return expected == approvedScope(device)
+  }
+
+  /// Edits only the caller's own notification preference. The relay separately
+  /// verifies this phone signed the additional scope in its enrollment.
+  func preference(for token: String, input: PrinterNotificationRequest) async throws -> PrinterNotificationState {
+    let device = Pairing.digest(token)
+    if binding == nil {
+      guard input.scope == "original", input.deviceToken == nil, paired(device) else { throw RelayFailure.disabled }
+      var record = state.subscriptions[device]
+      if input.enabled != nil || input.inherit == true || input.options != nil {
+        guard var selected = record else { throw RelayFailure.disabled }
+        if let enabled = input.enabled {
+          selected.suspended = !enabled
+          if !enabled {
+            selected.channel = nil
+            selected.joined = nil
+            selected.retryAt = nil
+          }
+        } else {
+          guard selected.suspended != true else { throw RelayFailure.disabled }
+          selected.override = input.inherit == true ? nil : input.options
+        }
+        let before = state
+        if input.enabled == false, let run = state.run ?? record?.joined {
+          enqueue(.init(device: device, kind: "retire", run: run))
+        }
+        state.subscriptions[device] = selected
+        do { try persist() } catch { state = before; throw error }
+        record = selected
+        if input.enabled == false { await flush() }
+      }
+      return .init(scope: input.scope, registered: active(device), enabled: active(device) && record?.suspended != true,
+                   inherited: record?.override == nil, options: record?.override ?? defaults(device))
+    }
+    guard let enrollment, input.deviceToken == nil,
+          let scope = approvedScope(device), input.scope == scope, paired(device)
+    else { throw RelayFailure.disabled }
+    if let enabled = input.enabled {
+      if enabled { try await enable(token) }
+      else { try await disable(token) }
+    }
+    let registered = await enrollment.active(device)
+    let enabled = registered && active(device) && state.subscriptions[device]?.scope == scope
+    if input.inherit == true || input.options != nil {
+      guard enabled else { throw RelayFailure.disabled }
+      let previous = state.options
+      var options = previous ?? [:]
+      options[device] = input.inherit == true ? nil : input.options
+      state.options = options
+      do { try persist() } catch { state.options = previous; throw error }
+    }
+    let defaults = await enrollment.defaults(device)
+    guard paired(device), approvedScope(device) == scope else { throw RelayFailure.disabled }
+    return .init(scope: scope, registered: registered, enabled: enabled,
+                 inherited: !enabled || state.options?[device] == nil,
+                 options: enabled ? state.options?[device] ?? defaults : defaults)
+  }
+
   func enable(_ token: String) async throws {
     let device = Pairing.digest(token)
-    guard paired(device) else { throw RelayFailure.disabled }
-    _ = try await send(.init(kind: "verify"), to: device)
-    guard paired(device) else { throw RelayFailure.disabled }
+    let scope = approvedScope(device)
+    guard await valid(device, expected: scope) else { throw RelayFailure.disabled }
+    let current = state.subscriptions[device]?.revision
+    let receipt = try await send(.init(kind: "verify", scope: scope), to: device)
+    guard receipt.scope == scope, await valid(device, expected: scope), current == state.subscriptions[device]?.revision else { throw RelayFailure.disabled }
     if state.subscriptions.isEmpty {
       // A different job might have started while every phone was opted out.
-      state = State(options: state.options)
+      state = State(pending: state.pending, options: state.options)
       reconciled = false
     }
     let previous = state.subscriptions[device]
-    if previous?.channel == nil { state.subscriptions[device] = Subscription() }
+    if previous?.scope != scope { state.options?[device] = nil }
+    if previous == nil || previous?.scope != scope {
+      state.subscriptions[device] = Subscription(scope: scope)
+    } else if previous?.channel == nil {
+      // Token renewal can restore a previously unavailable push-to-start token.
+      state.subscriptions[device]?.joined = nil
+      state.subscriptions[device]?.retryAt = nil
+    }
+    state.subscriptions[device]?.expired = nil
+    state.subscriptions[device]?.revision = UUID()
     do { try persist() } catch {
       state.subscriptions[device] = previous
       throw error
@@ -233,55 +351,156 @@ public actor NotificationRelay {
 
   func disable(_ token: String) async throws {
     let device = Pairing.digest(token)
-    let subscribed = state.subscriptions.removeValue(forKey: device) != nil
+    let before = state
+    if let previous = state.subscriptions.removeValue(forKey: device) { forget(device, subscription: previous) }
     if !paired(device) { state.options?[device] = nil }
-    try persist()
-    guard subscribed else { return }
-    _ = try? await send(.init(kind: "revoke"), to: device)
+    do { try persist() } catch { state = before; throw error }
+    await flush()
   }
 
   func test(_ token: String) async throws {
     _ = try await send(.init(kind: "test"), to: Pairing.digest(token))
   }
 
-  func channel(_ token: String, for printer: PrinterSnapshot) -> String? {
+  func channel(_ token: String, for printer: PrinterSnapshot) async -> String? {
+    await activity(token, for: printer)?.channel
+  }
+
+  func activity(_ token: String, for printer: PrinterSnapshot) async -> (channel: String, run: String)? {
     let device = Pairing.digest(token)
-    guard printer.isPrinting, let active = state.planner.active, paired(device),
-      let value = state.subscriptions[device], value.joined == state.run
+    guard printer.isPrinting, let active = state.planner.active, self.active(device),
+      let value = state.subscriptions[device], value.suspended != true, await valid(device, expected: value.scope),
+      state.subscriptions[device]?.channel == value.channel, value.joined == state.run
     else { return nil }
     if let expected = state.planner.activeTaskID, let now = printer.taskID {
       guard expected == now else { return nil }
     } else if active.jobName != printer.jobName {
       return nil
     }
-    return value.channel
+    guard let channel = value.channel, let run = value.joined else { return nil }
+    return (channel, run.uuidString)
+  }
+
+  /// Inactive machines have no monitor tick. An accepted start can have
+  /// lost its response, so include the planned run even without a channel.
+  @discardableResult
+  func retirePrinter() async -> Bool {
+    let before = state
+    for (device, value) in state.subscriptions {
+      if binding != nil || !paired(device) {
+        state.subscriptions[device] = nil
+        state.options?[device] = nil
+        forget(device, subscription: value)
+      } else {
+        if let run = state.run ?? value.joined {
+          enqueue(.init(device: device, kind: "retire", run: run))
+        }
+        state.subscriptions[device]?.channel = nil
+        state.subscriptions[device]?.joined = nil
+        state.subscriptions[device]?.retryAt = nil
+      }
+    }
+    state.planner = ActivityPlanner()
+    state.run = nil
+    state.began = nil
+    do { try persist() } catch { state = before; return false }
+    return await flush()
   }
 
   private func prune() async {
-    // Operator revocation and TLS rotation remove files out-of-process.
-    let stale = state.subscriptions.keys.filter { !paired($0) }
-    let orphaned = state.options?.keys.filter { !paired($0) } ?? []
-    guard !stale.isEmpty || !orphaned.isEmpty else { return }
-    for id in orphaned { state.options?[id] = nil }
-    for id in stale { state.subscriptions.removeValue(forKey: id) }
-    save()
-    for id in stale { _ = try? await send(.init(kind: "revoke"), to: id) }
+    var changed = false
+    for (device, previous) in state.subscriptions {
+      // Only losing the pairing or grant discards the user's choices.
+      let registered = await enrollment?.present(device) ?? true
+      if !registered || !paired(device) || previous.scope != approvedScope(device),
+         state.subscriptions[device]?.revision == previous.revision {
+        state.subscriptions[device] = nil
+        state.options?[device] = nil
+        forget(device, subscription: previous)
+        changed = true
+      }
+    }
+    for id in state.options?.keys.filter({ !paired($0) }) ?? [] {
+      state.options?[id] = nil
+      changed = true
+    }
+    if changed { save() }
+    await flush()
   }
 
-  private func send(_ message: RelayMessage, to device: String) async throws -> RelayReceipt {
+  private func forget(_ device: String, subscription: Subscription) {
+    if binding != nil {
+      guard let scope = subscription.scope else { return }
+      enqueue(.init(device: device, kind: "unfollow", scope: scope))
+    } else {
+      enqueue(.init(device: device, kind: "revoke"))
+    }
+  }
+
+  private func enqueue(_ item: Retirement) {
+    guard state.pending?.values.contains(item) != true else { return }
+    if state.pending == nil { state.pending = [:] }
+    state.pending?[UUID()] = item
+    retryAfter = .distantPast
+  }
+
+  /// Use the same message ID on every retry. A new registration with the
+  /// same route supersedes unsent withdrawals for that exact subscription.
+  @discardableResult
+  private func flush() async -> Bool {
+    guard state.pending?.isEmpty == false else { return true }
+    guard !draining, Date.now >= retryAfter else { return false }
+    draining = true
+    retryAfter = Date.now.addingTimeInterval(30)
+    defer { draining = false }
+    for (id, item) in state.pending ?? [:] {
+      guard !Task.isCancelled else { return false }
+      if let current = state.subscriptions[item.device], current.scope == item.scope,
+         item.kind != "retire" || (state.run == item.run && current.suspended != true) {
+        state.pending?[id] = nil
+        continue
+      }
+      do {
+        let message = RelayMessage(kind: item.kind, scope: item.scope, id: id, run: item.run)
+        _ = try await send(message, to: item.device)
+      } catch RelayFailure.refused {
+        // The signed route or grant has already gone away.
+      } catch { continue }
+      state.pending?[id] = nil
+    }
+    save()
+    return state.pending?.isEmpty != false
+  }
+
+  private func send(_ input: RelayMessage, to device: String) async throws -> RelayReceipt {
+    var message = input
+    if binding != nil && message.scope == nil {
+      guard let scope = state.subscriptions[device]?.scope else { throw RelayFailure.disabled }
+      message.scope = scope
+    }
     let data = try JSONEncoder().encode(message)
     let packet = RelayEnvelope(
       route: try route(device), data: data, signature: try signer(device).signature(for: data))
-    let attempts = ["test", "verify", "revoke"].contains(message.kind) ? 1 : 3
+    let revision = state.subscriptions[device]?.revision
+    let attempts = ["test", "verify", "revoke", "unfollow", "retire"].contains(message.kind) ? 1 : 3
     for attempt in 1...attempts {
       try Task.checkCancellation()
-      if message.kind != "revoke" {
-        guard paired(device), message.kind == "verify" || state.subscriptions[device] != nil else {
+      if !["revoke", "unfollow", "retire"].contains(message.kind) {
+        guard await valid(device, expected: message.scope),
+              ["verify", "test"].contains(message.kind) || state.subscriptions[device]?.suspended != true,
+              message.kind == "verify" || (active(device) && state.subscriptions[device]?.revision == revision && state.subscriptions[device]?.scope == message.scope) else {
           throw RelayFailure.disabled
         }
       }
       do { return try await transport.post(packet) } catch RelayFailure.refused {
-        if state.subscriptions.removeValue(forKey: device) != nil { save() }
+        if !["unfollow", "revoke", "retire"].contains(message.kind),
+           state.subscriptions[device]?.scope == message.scope, state.subscriptions[device] != nil,
+           state.subscriptions[device]?.revision == revision {
+          state.subscriptions[device]?.expired = true
+          state.subscriptions[device]?.channel = nil
+          state.subscriptions[device]?.joined = nil
+          save()
+        }
         throw RelayFailure.refused
       } catch RelayFailure.limited { throw RelayFailure.limited } catch {
         guard attempt < attempts else { throw RelayFailure.unavailable }
@@ -294,11 +513,16 @@ public actor NotificationRelay {
   private func dispatch(
     _ message: RelayMessage, topic: AlertTopic? = nil, to selection: Set<String>? = nil
   ) async {
-    let ids = selection ?? Set(state.subscriptions.keys)
+    let pending = state.subscriptions
+    let ids = selection ?? Set(pending.keys)
     await withTaskGroup(of: (String, RelayReceipt?).self) { group in
       for device in ids {
         var packet = message
-        if let topic, state.options?[device]?.allows(topic) == false {
+        guard let subscription = pending[device], subscription.suspended != true, subscription.expired != true else { continue }
+        if message.activity == "start" { state.subscriptions[device]?.retryAt = .now.addingTimeInterval(90) }
+        packet.scope = subscription.scope
+        let defaults = await enrollment?.defaults(device)
+        if let topic, (subscription.override ?? state.options?[device] ?? defaults)?.allows(topic) == false {
           // The ordinary push is muted. Send only a necessary Live Activity change,
           // with no event identifier or alert topic, to this phone.
           guard message.activity != nil else { continue }
@@ -313,10 +537,19 @@ public actor NotificationRelay {
           logger.notice("An optional notification could not be delivered.")
           continue
         }
+        if message.activity == "end", let run = message.run {
+          let done = Retirement(device: device, kind: "retire", scope: pending[device]?.scope, run: run)
+          state.pending = state.pending?.filter { $0.value != done }
+          save()
+        }
         guard message.activity == "start", message.run == state.run, paired(device),
-          state.subscriptions[device] != nil
+          state.subscriptions[device]?.suspended != true,
+          state.subscriptions[device] != nil, state.subscriptions[device]?.revision == pending[device]?.revision,
+          await valid(device, expected: pending[device]?.scope)
         else { continue }
-        state.subscriptions[device] = Subscription(channel: receipt.channel, joined: state.run)
+        state.subscriptions[device]?.channel = receipt.channel
+        state.subscriptions[device]?.joined = receipt.channel == nil ? nil : message.run
+        state.subscriptions[device]?.retryAt = receipt.channel == nil ? Date.now.addingTimeInterval(300) : nil
         save()
       }
     }
@@ -366,7 +599,10 @@ public actor NotificationRelay {
       return
     }
     let missing = Set(
-      state.subscriptions.compactMap { $0.value.joined != state.run ? $0.key : nil })
+      state.subscriptions.compactMap { device, receipt in
+        receipt.suspended != true && receipt.expired != true && receipt.joined != state.run && (receipt.retryAt ?? .distantPast) <= Date.now
+          ? device : nil
+      })
     if let run = state.run, !missing.isEmpty {
       var join = RelayMessage(kind: "progress")
       join.attach("start", .init(snapshot, now: now), run: run)
@@ -394,10 +630,21 @@ public actor NotificationRelay {
       }
     case .end(var value, _):
       if ![.finished, .failed, .canceled].contains(value.phase) { value.phase = .canceled }
-      if let run = state.run { message.attach("end", value, run: run) }
+      if let run = state.run {
+        message.attach("end", value, run: run)
+        // Preserve a cleanup-only retry before forgetting the active job.
+        // This never replays the user's ordinary completion alert.
+        for (device, subscription) in state.subscriptions where subscription.suspended != true {
+          enqueue(.init(device: device, kind: "retire", scope: subscription.scope, run: run))
+        }
+      }
       state.run = nil
       state.began = nil
-      for key in state.subscriptions.keys { state.subscriptions[key] = Subscription() }
+      for key in state.subscriptions.keys {
+        state.subscriptions[key]?.channel = nil
+        state.subscriptions[key]?.joined = nil
+        state.subscriptions[key]?.retryAt = nil
+      }
     }
     save()
     if message.activity != nil || base.kind != "progress" { await dispatch(message, topic: topic) }

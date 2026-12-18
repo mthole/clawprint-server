@@ -26,6 +26,14 @@ struct PrinterScope: Sendable {
 
     var active: Bool { current() != nil }
 
+    // The relay sees only this one-way digest. Revoking and restoring access
+    // creates a fresh consent boundary, even if the label and device are unchanged.
+    func notificationScope(principal: String) -> String? {
+        guard !legacy, let grant = current()?.grants[principal],
+              PrinterRecord.validID(grant.nonce) else { return nil }
+        return Pairing.digest(["clawprint/notifications/2", id, principal, grant.nonce].joined(separator: "/"))
+    }
+
     func permit(_ principal: PrinterPrincipal) -> PrinterPermit? {
         guard let live = current(), principal.valid() else { return nil }
         let grant: PrinterRecord.Grant
@@ -45,11 +53,13 @@ struct PrinterScope: Sendable {
 struct PrinterPrincipal: Sendable {
     let key: String
     let canEdit: Bool
+    let isPhone: Bool
     let valid: @Sendable () -> Bool
 
     init(kind: String, credential: String, canEdit: Bool, valid: @escaping @Sendable () -> Bool = { true }) {
         self.key = Pairing.digest(kind + "-" + Pairing.digest(credential))
         self.canEdit = canEdit
+        self.isPhone = kind == "device" || kind == "proxy"
         self.valid = valid
     }
 }

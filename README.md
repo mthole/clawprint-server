@@ -11,6 +11,8 @@
 > [!NOTE]
 > **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. Use TestFlight build 6 or later for per-phone alert choices and personality packs. You can use the browser right away.
 
+**Trying more than one H2C?** The 0.6.0 download below supports one printer. The [development build](#test-the-multi-printer-preview) can show up to four from one Linux server. Each print has its own camera, spool balances, drying policy and alert choices.
+
 ## How it works
 
 ![The H2C sends printer and AMS reports and one camera stream to Clawprint Server on Linux. The iPhone, web browser and Home Assistant connect locally. An optional relay sends progress and alerts through Apple to your phone.](docs/how-it-works.svg)
@@ -239,18 +241,24 @@ Pairings and inventory live in Docker volumes. **Deleting the volumes erases tha
 - [Understand the architecture, limitations and upgrade process](ARCHITECTURE.md)
 - [Explore the Swift printer library](https://github.com/mthole/BambuKit)
 
-This pilot targets one H2C per installation. The portable package has been tested with simulated H2C reports and video on Linux amd64 and arm64. Firmware and network setups vary. If you report a problem, include the failed step, host type, firmware and AMS count. Omit serial numbers, access codes, QR codes, camera images and full logs.
+The 0.6.0 installer supports one H2C per installation. The portable package has been tested with simulated H2C reports and video on Linux amd64 and arm64. Firmware and network setups vary. If you report a problem, include the failed step, host type, firmware and AMS count. Omit serial numbers, access codes, QR codes, camera images and full logs.
 
-<details>
-<summary>Build from source and run the tests</summary>
+## Test the multi-printer preview
+
+Use a separate **Linux test host** with Docker and a spare H2C, or read [the migration notes](ARCHITECTURE.md#moving-from-060) before using existing data. The preview changes where Clawprint stores print history. Build it locally from this branch.
 
 ```sh
-git clone https://github.com/mthole/clawprint-server.git
+git clone --branch feature/multiple-printers https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout v0.6.0
 ./clawprint build
 ./clawprint setup
+./clawprint web
 ```
+
+Pair a browser and check the first printer. Then follow [Add a second printer](QUICKSTART.md#add-a-second-printer). The dashboard is included. Existing iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Viewing more printers on those clients needs matching preview builds. Hosted notifications for additional printers also need an updated relay.
+
+<details>
+<summary>Run the development checks</summary>
 
 The Dockerfile pins the Swift dependencies through `Package.resolved`. The build context uses an allowlist. To run the checks from a source checkout, use Swift 6.3, Python 3.10+ and Docker Compose.
 
@@ -263,13 +271,16 @@ python3 Tests/Smoke/test_viewers.py
 python3 Tests/Smoke/test_editors.py
 python3 Tests/Smoke/test_camera_modes.py
 python3 Tests/Smoke/test_accounting.py
+python3 Tests/Smoke/test_multiple.py
 ```
 
-Run the five Docker tests one at a time on a development machine with an available Docker subnet. They use loopback ports, a simulated printer and a local video pattern. They cover pairing, read-only access, editor confirmations and revocation, camera sharing, recovery and idle shutdown, FTPS accounting and a same-color replacement.
+Run the Docker tests one at a time on a development machine with an available Docker subnet. They use loopback ports, a simulated printer and a local video pattern. They cover pairing, read-only access, editor confirmations and revocation, camera sharing, recovery and idle shutdown, FTPS accounting and a same-color replacement.
 
-With the 0.5.0 image available locally, run `python3 Tests/Smoke/test_upgrade.py --from-version 0.5.0` to check that the current release retains phone pairing and leaves notifications off until enabled.
+The two-printer test uses identical names and jobs, different video sources, a forced reconnect and a restart. For the optional browser test, make `playwright-core` available to Node, set `CHROME_PATH` to Chromium and run `python3 Tests/Smoke/test_browser.py`. Both checks use isolated Compose projects, synthetic printer reports and disposable volumes.
 
-With both `clawprint-server:0.4.0` and `clawprint-server:0.6.0` already available locally, run `python3 Tests/Smoke/test_swap_upgrade.py` to test a mid-print upgrade. It confirms a previously saved replacement in the web editor, restarts the test server and verifies that repeated finish reports deduct the post-swap amount just once.
+With the 0.6.0 image available locally, run `python3 Tests/Smoke/test_upgrade.py --from-version 0.6.0` to check that the current release retains phone pairing and leaves notifications off until enabled.
+
+With `clawprint-server:0.4.0` and your development image available locally, run `python3 Tests/Smoke/test_swap_upgrade.py` to test a mid-print upgrade. It confirms a previously saved replacement in the web editor, restarts the test server and verifies that repeated finish reports deduct the post-swap amount just once.
 
 </details>
 

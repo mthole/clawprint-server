@@ -21,7 +21,8 @@ public enum Pushes {
     }
 
     /// The alert for an event. `threadID` groups one print's alerts.
-    public static func alert(for event: PrinterEvent) -> APNsRequest {
+    public static func alert(for event: PrinterEvent, scope: String? = nil, controls: Bool = true,
+                             target: String? = nil) -> APNsRequest {
         var alert: [String: Any] = ["title": event.title, "body": event.body]
         if let job = event.jobName { alert["subtitle"] = job }
         var aps: [String: Any] = [
@@ -30,10 +31,22 @@ public enum Pushes {
             "interruption-level": event.urgency == .timeSensitive ? "time-sensitive" : event.urgency.rawValue,
             "thread-id": "print-" + (event.jobName ?? "printer"),
         ]
-        if let category = category(for: event) { aps["category"] = category.rawValue }
+        if controls, let category = category(for: event) {
+            aps["category"] = target == nil ? category.rawValue : category.rawValue + "_TARGETED"
+        }
         var eventInfo: [String: Any] = ["id": event.id, "kind": event.kind.rawValue]
         // The app sends it back with Pause/Resume/Stop, so an old alert can't act on a newer print.
         if let task = event.taskID { eventInfo["taskID"] = task }
+        if let target {
+            eventInfo["target"] = target
+            aps["mutable-content"] = 1
+            aps["thread-id"] = "printer-" + target
+        }
+        if let scope {
+            eventInfo["scope"] = scope
+            aps["thread-id"] = "printer-" + scope
+            aps["mutable-content"] = 1
+        }
         var payload: [String: Any] = ["event": eventInfo]
         if event.wantsSnapshot {
             // The Notification Service Extension fetches /v1/snapshot.jpg?event=<id> and attaches it.
@@ -43,7 +56,10 @@ public enum Pushes {
         return APNsRequest(
             pushType: .alert,
             priority: event.urgency == .passive ? 5 : 10,
-            collapseID: collapseID(for: event),
+            collapseID: collapseID(for: event).map { key in
+                guard let identity = scope ?? target else { return key }
+                return Pairing.digest(identity + "/" + key)
+            },
             expiration: event.at.addingTimeInterval(6 * 3600),
             payload: JSONObject(try! JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
         )
@@ -62,6 +78,8 @@ public enum Pushes {
         }
     }
 
+    static func activityID(_ channel: String) -> String { Pairing.digest("activity-run/" + channel) }
+
     public enum ActivityEvent: String, Sendable { case start, update, end }
 
     /// A Live Activity push. `start` carries the attributes, an alert, and either the channel
@@ -74,7 +92,8 @@ public enum Pushes {
         attributes: PrintActivityAttributes? = nil,
         alert: (title: String, body: String)? = nil,
         channelID: String? = nil,
-        dismissAt: Date? = nil
+        dismissAt: Date? = nil,
+        scope: String? = nil
     ) -> APNsRequest {
         // Default JSONEncoder: ActivityKit decodes content dates as seconds since 2001.
         let contentJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(content))
@@ -88,7 +107,10 @@ public enum Pushes {
         if let alert { aps["alert"] = ["title": alert.title, "body": alert.body] }
         if event == .start, let attributes {
             aps["attributes-type"] = "PrintActivityAttributes"
-            aps["attributes"] = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(attributes))
+            var data = (try! JSONSerialization.jsonObject(with: JSONEncoder().encode(attributes))) as? [String: Any] ?? [:]
+            if let scope { data["scope"] = scope }
+            if let channelID { data["runID"] = activityID(channelID) }
+            aps["attributes"] = data
             if let channelID {
                 aps["input-push-channel"] = channelID
             } else {

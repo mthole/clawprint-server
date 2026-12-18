@@ -1,0 +1,45 @@
+"""Optional Chromium integration test. Requires Node and playwright-core on NODE_PATH."""
+from pathlib import Path
+import json
+import subprocess
+
+import test_multiple as twin
+import test_stack as t
+
+
+def check():
+    a, b, _, editor, viewer, _, _, principals, _ = twin.boot()
+    twin.update("fixture", "RUNNING", subtask_name="Garden hose clip", mc_percent=63)
+    twin.update("fixture-b", "PAUSE", subtask_name="Window planter", mc_percent=24,
+                stg_cur=6, hms=[dict(attr=402691840, code=196609)])
+    twin.until(lambda: twin.get(f"{twin.BROWSER}/{b}/status", editor),
+               lambda s: s.get("printer", {}).get("state") == "PAUSE", "second paused")
+    assert t.HOST == "127.0.0.1" and t.PROJECT.startswith("clawprint-test-")
+    script = Path(__file__).with_name("browser.cjs")
+    with subprocess.Popen(["node", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            json.dump(dict(url=t.BASE, a=a, b=b, editor=editor["Cookie"], viewer=viewer["Cookie"]), proc.stdin)
+            proc.stdin.write("\n")
+            proc.stdin.flush()
+            for line in proc.stdout:
+                if line.strip() == "REVOKE":
+                    t.operator("printers", "revoke", b, principals[1])
+                    proc.stdin.write("REVOKED\n")
+                    proc.stdin.flush()
+                elif line.startswith("PASS"):
+                    print(line.strip(), flush=True)
+            assert proc.wait(timeout=90) == 0
+            assert twin.deliveries("fixture") == ["pause"]
+            assert not twin.deliveries("fixture-b")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Assertions required")
+    try:
+        check()
+    finally:
+        t.compose("down", "--volumes", "--timeout", "5")

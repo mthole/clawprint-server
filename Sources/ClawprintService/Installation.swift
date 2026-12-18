@@ -170,7 +170,7 @@ struct Installation: Sendable {
         let manifest = try read(root)
         try manifest.validate(config)
         let layout = Installation(root: root, manifest: manifest)
-        for record in manifest.printers where !record.removed {
+        for record in manifest.printers where !record.removed || record.id == manifest.legacyPrinterID {
             try checkDirectory(record, layout.directory(record.id))
         }
         if files.fileExists(atPath: pending.path) { try files.removeItem(at: pending) }

@@ -22,6 +22,8 @@ struct PrinterSummary: Encodable, Sendable {
     let controls: Bool
     let usage: Bool
     let notifications: Bool
+    let notificationScope: String?
+    let notificationTransport: String?
 
     init(_ api: HTTPAPI, permit: PrinterPermit, home: Bool) async {
         let r = await api.monitor.report
@@ -48,13 +50,17 @@ struct PrinterSummary: Encodable, Sendable {
         writable = permit.edit
         controls = permit.edit && api.commandsEnabled && r.recent(at: .now, within: 12)
         usage = permit.edit && api.usageEnabled
-        notifications = !home && legacy && (api.relay != nil || api.pushesEnabled)
+        let phone = !home && permit.principal.isPhone
+        notifications = phone && (api.relay != nil || api.pushesEnabled)
+        notificationTransport = notifications ? (api.pairing == nil ? "push" : HostedRelay.feature) : nil
+        notificationScope = notifications ? permit.scope.notificationScope(principal: permit.principal.key) : nil
     }
 }
 
 struct PrinterList: Encodable {
     let instance: String
     let printers: [PrinterSummary]
+    var renewNotifications: Bool?
 
     init(_ apis: [HTTPAPI], for principal: PrinterPrincipal, instance: String, home: Bool = false) async {
         self.instance = instance
@@ -77,6 +83,7 @@ struct ScopedState: Encodable {
     let legacy: Bool
     let writable: Bool
     let target: String
+    let activityRunID: String?
     let status: ClawprintAPI.Status
 }
 
@@ -104,12 +111,21 @@ extension HTTPAPI {
         let instance = viewers?.instanceID ?? ""
         let catalog = router.group("v2/printers").add(middleware: BearerAuth(token: apiToken, pairing: pairing))
         catalog.get("") { request, _ in
-            try json(await PrinterList(printers, for: api.phone(request), instance: instance))
+            let principal = api.phone(request)
+            let token = String((request.headers[.authorization] ?? "").dropFirst(7))
+            var list = await PrinterList(printers, for: principal, instance: instance)
+            for endpoint in printers where endpoint.scope?.legacy == true || list.printers.contains(where: { $0.id == endpoint.scope?.id }) {
+                if await endpoint.relay?.needsRenewal(token) == true { list.renewNotifications = true; break }
+            }
+            var response = try json(list)
+            response.headers[.cacheControl] = "no-store"
+            return response
         }
         for endpoint in printers {
             guard let scope = endpoint.scope, scope.record.active else { continue }
             let path = catalog.group(RouterPath(scope.id)).add(middleware: PrinterAuth(scope: scope, pairing: pairing))
             endpoint.addPrinterRoutes(path, scoped: true)
+            endpoint.addNotificationRoute(path)
             path.get("camera/**") { request, context in
                 let resource = context.parameters.getCatchAll().joined(separator: "/")
                 return try await endpoint.video(resource, query: request.uri.query)

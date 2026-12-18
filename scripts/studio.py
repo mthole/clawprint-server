@@ -176,13 +176,17 @@ def studio_files():
             if p.is_file() and not p.is_symlink() and time.time() - p.stat().st_mtime < 86400]
 
 
-def ssh_command(host, container):
+def ssh_command(host, container, printer=None):
     """Use an existing, verified SSH connection. Estimates go on stdin."""
     name = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}"
     require(re.fullmatch(fr"(?:{name}@)?{name}", host) and re.fullmatch(name, container))
+    # SSH sends its remote command through a shell. Allow only an opaque ID
+    # prefix or a full UUID here, never labels or raw arguments.
+    if printer is not None:
+        require(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?", printer))
     return ["ssh", "-T", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=6", host, "docker", "exec", "-i", container,
-            "/app/entrypoint", "usage"]
+            "/app/entrypoint", "usage"] + ([printer] if printer is not None else [])
 
 
 def submit(command, proofs):
@@ -202,7 +206,7 @@ def submit(command, proofs):
               file=sys.stderr)
         return True
     if b"No unique matching active print" not in result.stderr:
-        print("Cannot import. Check SSH, the container name and ./clawprint usage on.",
+        print("Cannot import. Check SSH, the container name, usage settings and --printer ID for multiple printers.",
               file=sys.stderr)
     return False
 
@@ -250,11 +254,11 @@ class Follower:
                 self.delay = min(60, self.delay * 2)
 
 
-def follow(host, container):
+def follow(host, container, printer=None):
     try:
-        command = ssh_command(host, container)
+        command = ssh_command(host, container, printer)
     except ValueError:
-        sys.exit("Use an SSH host alias or user@host and a plain Docker container name.")
+        sys.exit("Use an SSH host alias or user@host, a plain container name and the ID from ./clawprint printers.")
     watcher = Follower(time.time(), lambda proofs: submit(command, proofs))
     print("Watching for new Bambu Studio slices. Press Ctrl-C to stop.", file=sys.stderr)
     while True:
@@ -271,12 +275,16 @@ def main():
     parser.add_argument("--follow", metavar="SSH_HOST",
                         help="Forward new macOS Studio estimates to a trusted Clawprint server until Ctrl-C.")
     parser.add_argument("--container", help="Server container name (default clawprint-server-1).")
+    parser.add_argument("--printer", action="append", metavar="ID",
+                        help="Send estimates to one printer ID from ./clawprint printers (with --follow).")
     args = parser.parse_args()
+    if args.printer and (not args.follow or len(args.printer) != 1):
+        parser.error("Use --printer once with --follow. For a one-off slice, specify the ID on ./clawprint import-slice ID.")
     if args.follow is not None:
         if args.file:
             parser.error("Follow a new session or supply a single file.")
         try:
-            follow(args.follow, args.container or "clawprint-server-1")
+            follow(args.follow, args.container or "clawprint-server-1", args.printer[0] if args.printer else None)
         except KeyboardInterrupt:
             return
     if args.container:

@@ -23,6 +23,7 @@ public struct HTTPAPI: Sendable {
     public var name = "H2C"
     public var commandsEnabled = true
     public var pushesEnabled = true
+    var direct: DirectAudience?
     public var usageEnabled = false
     public var monitor: Monitor
     public var store: DeviceStore
@@ -112,7 +113,9 @@ public struct HTTPAPI: Sendable {
                 do {
                     switch operation {
                     case "enable": try await relay.enable(token)
-                    case "disable": try await relay.disable(token)
+                    case "disable":
+                        try await relay.disable(token)
+                        for other in companions { try? await other.relay?.disable(token) }
                     case "test": try await relay.test(token)
                     default: return Response(status: .notFound)
                     }
@@ -172,20 +175,33 @@ public struct HTTPAPI: Sendable {
                 let token = String((request.headers[.authorization] ?? "").dropFirst(7))
                 try await pairing.revoke(token)
                 try? await api.relay?.disable(token)
+                for other in companions { try? await other.relay?.disable(token) }
                 return Response(status: .noContent)
             }
         }
 
         v1.post("devices") { request, _ in
             guard api.pushesEnabled else { return Response(status: .noContent) }
-            guard let r = try? ClawprintAPI.decoder.decode(ClawprintAPI.DeviceRegistration.self, from: try await body(request)),
+            let data = try await body(request)
+            guard let r = try? ClawprintAPI.decoder.decode(ClawprintAPI.DeviceRegistration.self, from: data),
+                  let envelope = try? ClawprintAPI.decoder.decode(DirectEnvelope.self, from: data),
+                  envelope.claim?.valid != false,
                   let environment = APNsEnvironment(rawValue: r.environment), Self.isToken(r.token)
             else { return try json(ClawprintAPI.Problem(error: "Not a device registration."), status: .badRequest) }
             let device = Device(token: r.token, environment: environment, name: r.name,
                                 pushToStartToken: r.pushToStartToken, activityToken: r.activityToken)
-            try await api.store.register(device)
+            do { try await api.store.register(device, claim: envelope.claim) }
+            catch RelayFailure.refused { return Response(status: .conflict) }
             await api.onRegister(device)
             return try json(["registered": true])
+        }
+
+        v1.post("devices/unregister") { request, _ in
+            guard api.pairing == nil, let input = try? ClawprintAPI.decoder.decode(DirectEnvelope.self, from: await body(request)),
+                  let claim = input.claim, claim.valid, Self.isToken(input.token)
+            else { return Response(status: .badRequest) }
+            try await api.store.unregister(claim, token: input.token)
+            return Response(status: .noContent)
         }
 
         v1.delete("devices/:token") { _, context in
@@ -233,20 +249,31 @@ public struct HTTPAPI: Sendable {
             status.printer?.jobFile = nil
             var features = editable ? ["inventory"] : ["readOnly"]
             if api.camera != nil { features.append("camera") }
+            if scoped && editable && api.commandsEnabled { features.append("controlsConfigured") }
             if api.commandsEnabled && editable && (!scoped || report.recent(at: .now, within: 12)) { features.append("controls") }
             if api.pushesEnabled { features.append("push") }
             if api.usageEnabled && editable { features.append("usage") }
             if api.relay != nil && api.pairing != nil { features.append(HostedRelay.feature) }
+            if scoped && api.scope?.legacy == false && (api.relay != nil || api.pushesEnabled) {
+                features.append("printerNotifications")
+            }
             // Existing reverse-proxy deployments have their own rack labels and
             // support the entire legacy feature set. Preserve that client contract.
             let legacy = !scoped && api.pairing == nil && api.commandsEnabled && api.pushesEnabled && api.usageEnabled
             status.serverFeatures = legacy ? nil : features
+            var activityRunID: String?
             if status.online, let printer = status.printer,
                let value = request.headers.first(where: { $0.name.canonicalName == "x-clawprint-apns" })?.value,
                let environment = APNsEnvironment(rawValue: value) {
                 if let relay = api.relay {
-                    status.activityChannel = await relay.channel(token, for: printer)
-                } else {
+                    let live = await relay.activity(token, for: printer)
+                    status.activityChannel = live?.channel
+                    activityRunID = live?.run
+                } else if let direct = api.direct, scoped {
+                    let device = request.headers.first { $0.name.canonicalName == "x-clawprint-device" }?.value
+                    status.activityChannel = await direct.channel(device, for: printer, in: api.store, environment: environment)
+                    activityRunID = status.activityChannel.map(Pushes.activityID)
+                } else if api.scope?.legacy != false {
                     status.activityChannel = await api.store.state.channel(for: printer, environment: environment)
                 }
             }
@@ -256,7 +283,7 @@ public struct HTTPAPI: Sendable {
             }
             if let permit {
                 return try json(ScopedState(id: permit.scope.id, legacy: permit.scope.legacy, writable: permit.edit,
-                    target: permit.target(version: report.version), status: status))
+                    target: permit.target(version: report.version), activityRunID: activityRunID, status: status))
             }
             return try json(status)
         }
@@ -408,7 +435,7 @@ func constantTimeEqual(_ a: String, _ b: String) -> Bool {
     return zip(x, y).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
 }
 
-private func body(_ request: Request) async throws -> Data {
+func body(_ request: Request) async throws -> Data {
     Data(try await request.body.collect(upTo: 64 * 1024).readableBytesView)
 }
 

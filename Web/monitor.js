@@ -207,7 +207,7 @@ function loadLibrary() {
 async function picture(epoch) {
   if (epoch!==generation || !canPlay()) return;
   try {
-    const res = await fetch('/watch/camera/frame.jpeg',{cache:'no-store',signal:AbortSignal.timeout(8500)});
+    const res = await fetch(watchRoot+'/camera/frame.jpeg',{cache:'no-store',signal:AbortSignal.timeout(8500)});
     if (epoch!==generation) return;
     if (res.status === 401) return locked('This browser is no longer paired. Use a new code.');
     if (!res.ok) throw new Error();
@@ -247,7 +247,7 @@ async function startPlayer() {
   const epoch = generation;
   videoLabel('Connecting');
   message('Connecting to the camera…');
-  const src = '/watch/camera/stream.m3u8';
+  const src = watchRoot+'/camera/stream.m3u8';
   let last = performance.now(), position = -1;
   watchdog = setInterval(()=>{
     if (!video.paused && !video.seeking && video.readyState>=2 && video.currentTime>position) {
@@ -342,6 +342,7 @@ function issue(id,message) {
   $(id).hidden = !message;
 }
 function locked(reason='') {
+  $('reconnecting').hidden=true;
   ++requestSequence;
   clearTimeout(pollTimer);
   const hadSession = paired;
@@ -355,6 +356,11 @@ function locked(reason='') {
   $('signout').close();
   $('details').close();
   $('app').hidden = true;
+  $('printer-grid').replaceChildren();
+  directoryKey=lastList=selectedSummary=null;
+  selectedID=route.get('printer');
+  wantsList=selectedID===null && route.has('all');
+  watchRoot='/watch';
   $('entry').hidden = false;
   document.title = 'Clawprint';
   $('code').value = '';
@@ -387,33 +393,208 @@ function refresh(data) {
   racks(data.printer?.units ?? []);
   supplyCheck(data.online ? data.supply : null);
   text('updated',data.lastReport?'Last report '+time(new Date(data.lastReport*1000),true):'Waiting for printer');
-  hasCamera = data.camera;
+  hasCamera = data.camera && data.online;
   if (!hasCamera) {
     if (mode!=='off') stopPlayer();
-    message('Camera sharing is off on this server.');
+    message(data.camera?'The camera will reconnect when the printer is online.':'Camera sharing is off on this server.');
     videoLabel('Unavailable');
   } else if (mode==='off') startPlayer();
 }
+// The URL owns this tab's selection. The only shared preference is a favorite.
+// Never repoint an open detail screen when the authorized list changes.
+const route = new URLSearchParams(location.search);
+let selectedID = route.get('printer');
+let wantsList = selectedID===null && route.has('all');
+let watchRoot = '/watch', selectedSummary, directoryKey, lastList;
+const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+function rank(p) {
+  if (p.issue || ['PAUSE','FAILED'].includes(p.state)) return 0;
+  if (!p.online) return 1;
+  return ['RUNNING','PREPARE','SLICING'].includes(p.state) ? 2 : 3;
+}
+function printerCard(p, favorite, storageKey) {
+  const article=node('article','panel printer-tile');
+  const link=node('a','printer-open');
+  link.href='/?printer='+p.id;
+  const heading=node('div','printer-heading');
+  const glyph=node('span','machine-symbol');
+  glyph.append(icon('printer'));
+  const label=node('h2','',p.label);
+  heading.append(glyph,label);
+  const urgent=rank(p)===0;
+  const line=node('div','printer-line');
+  const state = !p.online ? 'Offline' : phase[p.state] || 'Connected';
+  const badge=node('span','badge '+(urgent?'urgent':p.online?'ready':''),state);
+  line.append(badge);
+  if (p.online && p.minutes!=null) line.append(node('span','',duration(p.minutes)+' left'));
+  const name = !p.online ? (p.lastReport?'Last report '+new Date(p.lastReport*1000).toLocaleString():'Waiting for a report') :
+    p.job || (p.state==='IDLE'?'Ready for a print':'Waiting for job details');
+  const job=node('p','printer-job',name);
+  if (!p.job) job.classList.add('quiet-job');
+  link.append(heading,line,job);
+  if (p.online && p.percent!=null) {
+    const row=node('div','printer-progress');
+    const progress=node('progress');
+    progress.max=100;
+    progress.value=p.percent;
+    progress.setAttribute('aria-label','Print progress');
+    row.append(progress,node('strong','',p.percent+'%'));
+    link.append(row);
+  }
+  const end=node('div','printer-bottom');
+  if (p.issue) {
+    const problem=node('span','printer-problem',p.issue);
+    problem.prepend(icon('bell'));
+    end.append(problem);
+  } else {
+    end.append(node('span','',p.writable ? 'Editor' : 'View only'));
+  }
+  const more=node('span','printer-more','View printer');
+  more.append(icon('forward'));
+  end.append(more);
+  link.append(end);
+  const star=node('button','tool favorite');
+  star.dataset.favorite=p.id;
+  star.setAttribute('aria-pressed',String(p.id===favorite));
+  star.title=(p.id===favorite?'Unpin ':'Pin ')+p.label;
+  star.setAttribute('aria-label',star.title);
+  star.append(icon('star'));
+  star.onclick=()=>{
+    try {
+      if (p.id===favorite) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey,p.id);
+      renderDirectory(lastList);
+    } catch {issue('notice','This browser couldn’t save your favorite.');}
+  };
+  article.append(link,star);
+  return article;
+}
+function directoryMode(show) {
+  $('dashboard-detail').hidden=show;
+  $('directory').hidden=!show;
+  $('access').hidden=$('alerts').hidden=show;
+  if (!show) return;
+  if (mode!=='off') stopPlayer();
+  if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  feed.classList.remove('expanded');
+  if (selectedSummary) {
+    editorUI.reset();
+    racks([]);
+    renderJob(null,null);
+    selectedSummary=null;
+  }
+  hasCamera=false;
+  $('entry').hidden=true;
+  $('app').hidden=false;
+  paired=true;
+  $('directory-link').hidden=true;
+  $('online').classList.remove('ok');
+  issue('notice','');
+}
+function renderDirectory(data, missing=false) {
+  directoryMode(true);
+  const list=data.printers;
+  const unavailable=missing || !list.length;
+  $('missing').hidden=!unavailable;
+  $('missing').querySelector('a').hidden=!list.length && !missing;
+  text('missing-title',missing?'Printer unavailable':'No printers available');
+  text('missing-info',missing?'This printer may have been disabled or your access changed.':
+    'Ask the server owner to check which printers this browser can view.');
+  text('name',unavailable?'Printers':'All printers');
+  text('online',list.filter(p=>p.online).length+' of '+list.length+' online');
+  $('online').hidden=unavailable;
+  text('updated',unavailable?'':'Updated '+time(new Date(),true));
+  document.title=(unavailable?'Unavailable':'All printers')+' · Clawprint';
+  const grid=$('printer-grid');
+  grid.hidden=unavailable;
+  if (unavailable) {
+    grid.replaceChildren();
+    lastList=directoryKey=null;
+    return;
+  }
+  lastList=data;
+  const storageKey='clawprint.favorite.'+data.instance;
+  let favorite;
+  try {favorite=localStorage.getItem(storageKey);} catch {}
+  const printers=list.slice().sort((a,b)=>rank(a)-rank(b) ||
+    Number(b.id===favorite)-Number(a.id===favorite) || a.label.localeCompare(b.label));
+  const key=JSON.stringify([printers.map(({lastReport, ...p})=>p.online?p:{...p,lastReport}),favorite]);
+  if (key===directoryKey) return;
+  directoryKey=key;
+  const focus=grid.contains(document.activeElement)?document.activeElement:null;
+  grid.replaceChildren(...printers.map(p=>printerCard(p,favorite,storageKey)));
+  if (focus) {
+    const same=Array.from(grid.querySelectorAll('a,button')).find(el=>
+      focus.dataset.favorite ? el.dataset.favorite===focus.dataset.favorite : el.href===focus.href);
+    same?.focus({preventScroll:true});
+  }
+}
+function presentDetail(data, printer, count) {
+  directoryMode(false);
+  selectedSummary=printer;
+  $('online').hidden=false;
+  $('directory-link').hidden=count<2 && (!printer || printer.legacy);
+  text('directory-label',printer?.label || '');
+  refresh({...data,name:printer?.label || data.name});
+}
 async function poll() {
   clearTimeout(pollTimer);
-  const seq = ++requestSequence;
+  if (document.hidden) return;
+  const seq=++requestSequence;
+  const read=path=>fetch(path,{cache:'no-store',signal:AbortSignal.timeout(7000)});
   try {
-    const res = await fetch('/watch/status',{cache:'no-store',signal:AbortSignal.timeout(7000)});
+    const index=await read('/watch/printers');
     if (seq!==requestSequence) return;
-    if (res.status===401) return locked(paired?'This browser is no longer paired. Use a new code.':'');
-    if (!res.ok) throw new Error();
-    const data = await res.json();
+    if (index.status===401) return locked(paired?'This browser is no longer paired. Use a new code.':'');
+    const legacy=index.status===404;
+    if (!index.ok && !legacy) throw new Error();
+    const data=legacy?{printers:[]}:await index.json();
     if (seq!==requestSequence) return;
-    refresh(data);
+    const list=data.printers;
+    if (!Array.isArray(list) || list.some(p=>!idPattern.test(p.id))) throw new Error();
+    if (!legacy && selectedID===null) {
+      if (list.length===1 && list[0].legacy && !wantsList) {
+        selectedID=list[0].id;
+        route.set('printer',selectedID);
+        history.replaceState(null,'','/?printer='+selectedID);
+      } else wantsList=true;
+    }
+    const printer=list.find(p=>p.id===selectedID);
+    if (selectedID!==null && !printer) {
+      renderDirectory(data,true);
+    } else if (wantsList && !legacy) {
+      renderDirectory(data);
+    } else {
+      const path=printer?'/watch/printers/'+printer.id:'/watch';
+      const res=await read(path+'/status');
+      if (seq!==requestSequence) return;
+      if (res.status===401) return locked('This browser is no longer paired. Use a new code.');
+      if (res.status===404 && printer) {
+        renderDirectory(data,true);
+      } else {
+        if (!res.ok) throw new Error();
+        const status=await res.json();
+        if (seq!==requestSequence) return;
+        if (printer && status.printerID!==printer.id) {
+          renderDirectory(data,true);
+        } else {
+          watchRoot=path;
+          presentDetail(status,printer,list.length);
+        }
+      }
+    }
+    $('reconnecting').hidden=true;
   } catch {
     if (seq!==requestSequence) return;
-    if (paired) {
+    if (paired && $('app').hidden) {
+      $('reconnecting').hidden=false;
+    } else if (paired) {
       editorUI.offline();
       text('online','Reconnecting');
       $('online').classList.remove('ok');
       issue('notice','Connection lost. Showing the last report while Clawprint reconnects.');
     } else {
-      $('entry').hidden = false;
+      $('entry').hidden=false;
       issue('login-error','Can’t reach the server. Check your network and try again.');
     }
   }
@@ -450,6 +631,9 @@ function suspend() {
   clearTimeout(pollTimer);
   ++requestSequence;
   if (mode!=='off') stopPlayer();
+  editorUI.reset();
+  $('app').hidden=true;
+  document.title='Clawprint';
 }
 document.addEventListener('visibilitychange',()=>{
   if (document.hidden) suspend();

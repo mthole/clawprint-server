@@ -18,7 +18,8 @@ Clawprint for H2C on Linux
   ./clawprint pair --text         Pipe a five-minute pairing code to a clipboard
   ./clawprint web                 Pair one read-only browser
   ./clawprint web --edit          Pair a browser for controls and inventory
-  ./clawprint printers            List IDs, permissions and camera preferences
+  ./clawprint printers            List short IDs, access and camera preferences
+  ./clawprint printers list --full  Include full IDs for camera URLs
   ./clawprint printers add        Add another H2C privately
   ./clawprint printers grant ID CLIENT [--edit]  Give this client access
   ./clawprint printers revoke ID CLIENT          Revoke this printer only
@@ -168,7 +169,14 @@ EOF
 }
 printers() {
     case "${1:-list}" in
-        list) operator printers list; return;;
+        list)
+            if [ "$#" -gt 1 ]; then
+                [ "$#" -eq 2 ] && [ "$2" = --full ] || fail "Use ./clawprint printers list [--full]."
+                operator printers list --full
+            else
+                operator printers list
+            fi
+            return;;
         grant|revoke)
             if [ "${4:-}" = --edit ]; then
                 confirm "Allow this editor or phone to change inventory and use enabled controls on printer ${2:-?}?"

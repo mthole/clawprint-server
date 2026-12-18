@@ -100,6 +100,12 @@ def camera_sources():
         return
     catalog = load()
     rows = []
+    original = next(p for p in catalog["printers"] if p["id"] == catalog["legacyPrinterID"])
+    marker = KEYS / "original-off"
+    if not original["enabled"] or original["removed"]:
+        atomic(marker, "off\n")
+    elif marker.exists():
+        marker.unlink()
     for record in catalog["printers"]:
         if record["id"] == catalog["legacyPrinterID"] or not record["enabled"] or record["removed"]:
             continue
@@ -215,7 +221,7 @@ def add(catalog):
     return f"Added {name} ({key[:8]}). No client has access yet. Controls and file accounting are off."
 
 
-def show(catalog):
+def show(catalog, full=False):
     for p in catalog["printers"]:
         if p["removed"]:
             continue
@@ -226,7 +232,7 @@ def show(catalog):
         controls = os.environ.get("CLAWPRINT_CONTROLS") == "1" and (primary or p["controls"])
         usage = os.environ.get("CLAWPRINT_USAGE") == "1" and (primary or p["usage"])
         mode = p.get("cameraMode") or os.environ.get("CLAWPRINT_CAMERA_MODE", "on-demand")
-        print(p["id"][:8], name, "·", state, "·", grants, "·", "controls" if controls else "monitor",
+        print(p["id"] if full else p["id"][:8], name, "·", state, "·", grants, "·", "controls" if controls else "monitor",
               "·", "usage on" if usage else "usage off", "· camera", mode)
 
 
@@ -241,6 +247,8 @@ def change(catalog, args):
         client, editable = key_for_client(rest[0])
         if command == "grant":
             require(len(rest) == 1 or editable, "This credential cannot be granted editing access.")
+            if p["grants"].get(client, {}).get("edit") == (len(rest) > 1):
+                return "That access is already in place."
             p["grants"][client] = dict(nonce=uid(), edit=len(rest) > 1)
             return "Editing granted within printer policy." if len(rest) > 1 else "Read-only access granted."
         require(client in p["grants"], "That client does not have an additional grant.")
@@ -252,6 +260,10 @@ def change(catalog, args):
         if command == "remove":
             p["removed"] = True
             p["grants"] = {}
+        if command == "disable":
+            # Preserve visibility on re-enable, but require fresh consent for sends.
+            for grant in p["grants"].values():
+                grant["nonce"] = uid()
         p["enabled"] = command == "enable"
     elif command == "update" and not primary and not rest:
         new_host, code = (sys.stdin.readline(129).strip() for _ in range(2))
@@ -278,8 +290,8 @@ def operate(args):
     with (DATA / ".printers.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         catalog = load()
-        if not args or args == ["list"]:
-            return show(catalog)
+        if not args or args in (["list"], ["list", "--full"]):
+            return show(catalog, full=args == ["list", "--full"])
         if args == ["add"]:
             result = add(catalog)
         elif len(args) >= 2:
@@ -293,6 +305,11 @@ def operate(args):
         # machine's access code. Use UUIDs from the committed registry only.
         if args[0] == "remove":
             for p in catalog["printers"]:
-                if p["removed"] and p["id"] != catalog["legacyPrinterID"]:
+                if not p["removed"]:
+                    continue
+                if p["id"] != catalog["legacyPrinterID"]:
                     (KEYS / (p["id"] + ".code")).unlink(missing_ok=True)
+                elif os.environ.get("PRINTER_ACCESS_CODE_FILE") == "/printer/code" and os.environ.get("CLAWPRINT_PAIRING") == "1":
+                    # Only the public installer owns this file. Never delete an external secret.
+                    (KEYS / "code").unlink(missing_ok=True)
         print(result)

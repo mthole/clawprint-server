@@ -10,12 +10,17 @@ import Testing
 private actor TestRelay: RelayTransport {
   var packets: [RelayEnvelope] = []
   var denied = false
+  var loseResponse = false
+  func lose(_ value: Bool) { loseResponse = value }
   func block() { denied = true }
+  func unblock() { denied = false }
   func post(_ envelope: RelayEnvelope) throws -> RelayReceipt {
     if denied { throw RelayFailure.refused }
     packets.append(envelope)
     let event = try JSONDecoder().decode(RelayMessage.self, from: envelope.data)
-    return RelayReceipt(channel: event.activity == "start" ? "test-channel" : nil)
+    if loseResponse { throw RelayFailure.limited }
+    let channel = event.scope == nil ? "test-channel" : "other-channel"
+    return RelayReceipt(channel: event.activity == "start" ? channel : nil, scope: event.scope)
   }
 }
 
@@ -137,6 +142,126 @@ private actor TestRelay: RelayTransport {
     #expect(try await restored.notificationOptions(for: first, updating: nil) == AlertOptions())
   }
 
+  @Test func followIsPerGrantAndPerPhoneWhileTheRouteStaysShared() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try setup(first)
+    try setup(second)
+    let transport = TestRelay()
+    let home = try NotificationRelay(directory: directory, transport: transport)
+    let extra = directory.appendingPathComponent("extra")
+    try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: true)
+    let a = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00001"))
+    let b = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00002"))
+    let principal = PrinterPrincipal(kind: "device", credential: first, canEdit: true).key
+    func write(_ grant: PrinterRecord.Grant?) throws {
+      var machine = b
+      machine.grants[principal] = grant
+      let manifest = PrinterManifest(legacyPrinterID: a.id, printers: [a, machine])
+      try JSONEncoder().encode(manifest).write(to: directory.appendingPathComponent("printers.json"), options: .atomic)
+    }
+    try write(.init(edit: false))
+    let binding = PrinterScope(root: directory, record: b, legacy: false)
+    let other = try NotificationRelay(directory: extra, transport: transport, installation: directory,
+                                      binding: binding, enrollment: home)
+    let scope = try #require(binding.notificationScope(principal: principal))
+    try await home.enable(first)
+    try await home.enable(second)
+    let defaults = AlertOptions(muted: [.firstLayer])
+    _ = try await home.notificationOptions(for: first, updating: defaults)
+    let off = try await other.preference(for: first, input: .init(scope: scope))
+    #expect(off.registered && !off.enabled && off.inherited && off.options == defaults)
+    await #expect(throws: RelayFailure.disabled) {
+      _ = try await other.preference(for: second, input: .init(scope: scope, enabled: true))
+    }
+    let on = try await other.preference(for: first, input: .init(scope: scope, enabled: true))
+    #expect(on.enabled && on.options == defaults)
+    let custom = AlertOptions(muted: [.firstLayer, .failed])
+    let changedHome = try await home.preference(for: first, input: .init(scope: "original", options: custom))
+    #expect(changedHome.options == custom && !changedHome.inherited)
+    #expect(try await other.preference(for: first, input: .init(scope: scope)).options == defaults)
+    #expect(try await home.notificationOptions(for: first, updating: nil) == defaults)
+    let quiet = AlertOptions(muted: [.started, .autoDry])
+    let changed = try await other.preference(for: first, input: .init(scope: scope, options: quiet))
+    #expect(!changed.inherited && changed.options == quiet)
+    let t = Date()
+    var fixture = try PushTests().snapshot(.running)
+    fixture.jobName = "local-only"
+    let snap = fixture
+    let event = PrinterEvent(kind: .started, at: t, jobName: snap.jobName, taskID: snap.taskID)
+    async let jobA: Void = home.handle(event, snapshot: snap, now: t)
+    async let jobB: Void = other.handle(event, snapshot: snap, now: t)
+    _ = await (jobA, jobB)
+    #expect(await home.channel(first, for: snap) == "test-channel")
+    #expect(await other.channel(first, for: snap) == "other-channel")
+    #expect(await other.channel(second, for: snap) == nil)
+    let packets = await transport.packets
+    let route = try await home.settings(first).route
+    let delivered = try packets.filter { $0.route == route }.map {
+      try JSONDecoder().decode(RelayMessage.self, from: $0.data)
+    }.filter { $0.activity == "start" }
+    #expect(delivered.count == 2)
+    #expect(delivered.first { $0.scope == nil }?.kind == "started")
+    #expect(delivered.first { $0.scope == scope }?.kind == "progress")
+    #expect(delivered[0].run != delivered[1].run)
+    let run = await other.activity(first, for: snap)?.run
+    #expect(run != nil && run == delivered.first(where: { $0.scope == scope })?.run?.uuidString)
+    for packet in packets {
+      let text = String(decoding: packet.data, as: UTF8.self)
+      #expect(!text.contains(b.id) && !text.contains(principal) && !text.contains("local-only"))
+    }
+    let restarted = try NotificationRelay(directory: extra, transport: transport, installation: directory,
+                                          binding: binding, enrollment: home)
+    #expect(await restarted.channel(first, for: snap) == "other-channel")
+    let offHome = try await home.preference(for: first, input: .init(scope: "original", enabled: false))
+    #expect(!offHome.enabled && offHome.registered)
+    // A device token rejected by APNs is not a withdrawal of the phone's choices.
+    await transport.block()
+    await #expect(throws: RelayFailure.refused) { try await home.test(first) }
+    #expect(await home.needsRenewal(first))
+    await restarted.drying()
+    #expect(await restarted.channel(first, for: snap) == nil)
+    await transport.unblock()
+    try await home.enable(first)
+    #expect(await !home.needsRenewal(first))
+    let refreshed = try await restarted.preference(for: first, input: .init(scope: scope, enabled: true))
+    #expect(refreshed.enabled && refreshed.options == quiet && !refreshed.inherited)
+    #expect(try await !home.preference(for: first, input: .init(scope: "original")).enabled)
+    #expect(await home.channel(first, for: snap) == nil)
+    #expect(await restarted.channel(first, for: snap) == "other-channel")
+    let back = try await home.preference(for: first, input: .init(scope: "original", enabled: true))
+    #expect(back.enabled && back.options == custom)
+    let reset = try await home.preference(for: first, input: .init(scope: "original", inherit: true))
+    #expect(reset.inherited && reset.options == defaults)
+    #expect(await home.channel(first, for: snap) == nil)
+    await home.progress(snap, now: t.addingTimeInterval(15))
+    #expect(await home.channel(first, for: snap) == "test-channel")
+    let restored = try await restarted.preference(for: first, input: .init(scope: scope, inherit: true))
+    #expect(restored.inherited && restored.options == defaults)
+    await home.retirePrinter()
+    #expect(await home.channel(first, for: snap) == nil)
+    #expect(try await home.settings(first).enabled)
+    #expect(await restarted.channel(first, for: snap) == "other-channel")
+    #expect(try JSONDecoder().decode(RelayMessage.self, from: await transport.packets.last!.data).kind == "retire")
+    await home.progress(snap, now: t.addingTimeInterval(20))
+    try write(nil)
+    #expect(await restarted.channel(first, for: snap) == nil)
+    await restarted.retirePrinter()
+    let retired = try #require(await transport.packets.last)
+    #expect(try JSONDecoder().decode(RelayMessage.self, from: retired.data).kind == "unfollow")
+    #expect(await home.channel(first, for: snap) == "test-channel")
+    try write(.init(edit: true))
+    let fresh = try #require(binding.notificationScope(principal: principal))
+    #expect(scope != fresh)
+    #expect(try await !restarted.preference(for: first, input: .init(scope: fresh)).enabled)
+    await #expect(throws: RelayFailure.disabled) {
+      _ = try await restarted.preference(for: first, input: .init(scope: scope, enabled: true))
+    }
+    try await home.disable(first)
+    await #expect(throws: RelayFailure.disabled) {
+      _ = try await restarted.preference(for: first, input: .init(scope: fresh, enabled: true))
+    }
+  }
+
   @Test func failuresNeverEnableAnUnregisteredPhone() async throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     try setup(first)
@@ -164,6 +289,56 @@ private actor TestRelay: RelayTransport {
     }
   }
 
+  @Test func inactiveOriginalRetriesAnUnacknowledgedStartAndRetirementAfterRestart() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try setup(first)
+    let transport = TestRelay()
+    let relay = try NotificationRelay(directory: directory, transport: transport)
+    try await relay.enable(first)
+    let snap = try PushTests().snapshot(.running)
+    await transport.lose(true)
+    await relay.progress(snap)
+    #expect(await relay.channel(first, for: snap) == nil)
+    let start = try JSONDecoder().decode(RelayMessage.self, from: await transport.packets.last!.data)
+    #expect(start.run != nil && start.activity == "start")
+    let offline = try NotificationRelay(directory: directory, transport: transport)
+    #expect(await !offline.retirePrinter())
+    let firstAttempt = try JSONDecoder().decode(RelayMessage.self, from: await transport.packets.last!.data)
+    #expect(firstAttempt.kind == "retire" && firstAttempt.run == start.run)
+    await transport.lose(false)
+    let restored = try NotificationRelay(directory: directory, transport: transport)
+    #expect(await restored.retirePrinter())
+    let accepted = try JSONDecoder().decode(RelayMessage.self, from: await transport.packets.last!.data)
+    #expect(accepted.id == firstAttempt.id && accepted.run == start.run)
+    #expect(try await restored.settings(first).enabled)
+    let count = await transport.packets.count
+    #expect(await restored.retirePrinter())
+    #expect(await transport.packets.count == count)
+  }
+
+  @Test func failedCompletionRetiresAfterDisableAndRestartWithoutResendingAlert() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try setup(first)
+    let transport = TestRelay()
+    let relay = try NotificationRelay(directory: directory, transport: transport)
+    try await relay.enable(first)
+    await relay.progress(try PushTests().snapshot(.running))
+    await transport.lose(true)
+    let event = PrinterEvent(kind: .finished, at: .now, jobName: "Example")
+    await relay.handle(event, snapshot: try PushTests().snapshot(.finish))
+    let final = try JSONDecoder().decode(RelayMessage.self, from: await transport.packets.last!.data)
+    #expect(final.activity == "end" && final.run != nil)
+    let disk = try NotificationRelay(directory: directory, transport: transport)
+    #expect(await !disk.retirePrinter())
+    await transport.lose(false)
+    let restarted = try NotificationRelay(directory: directory, transport: transport)
+    #expect(await restarted.retirePrinter())
+    let packets = try await transport.packets.map { try JSONDecoder().decode(RelayMessage.self, from: $0.data) }
+    #expect(packets.last?.kind == "retire")
+    #expect(packets.last?.run == final.run)
+    #expect(packets.filter { $0.kind == "finished" }.count == 1)
+  }
+
   @Test func optInMidPrintAndNewJobAfterOptOut() async throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     try setup(first)
@@ -186,6 +361,121 @@ private actor TestRelay: RelayTransport {
     #expect(starts.count == 2)
     #expect(starts.first?.run != starts.last?.run)
     #expect(starts.allSatisfy { $0.kind == "progress" })
+  }
+
+  @Test func printerRoutesEnforceGrantAndScopeForEveryPhone() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try setup(first)
+    try setup(second)
+    let a = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00001"))
+    var b = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00002"))
+    let clientID = PrinterPrincipal(kind: "device", credential: first, canEdit: true).key
+    b.grants[clientID] = .init(edit: false)
+    let catalog = directory.appendingPathComponent("printers.json")
+    let manifest = PrinterManifest(legacyPrinterID: a.id, printers: [a, b])
+    try JSONEncoder().encode(manifest).write(to: catalog, options: .atomic)
+    let transport = TestRelay()
+    let home = try NotificationRelay(directory: directory, transport: transport)
+    let binding = PrinterScope(root: directory, record: b, legacy: false)
+    let scope = try #require(binding.notificationScope(principal: clientID))
+    let child = directory.appendingPathComponent(b.id)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    let other = try NotificationRelay(directory: child, transport: transport, installation: directory,
+                                      binding: binding, enrollment: home)
+    let pairing = try Pairing(directory: directory)
+    let viewers = try Viewers(directory: directory)
+    func endpoint(_ folder: URL, _ relay: NotificationRelay, _ scope: PrinterScope) throws -> HTTPAPI {
+      var api = HTTPAPI(apiToken: "", monitor: Monitor(), store: try DeviceStore(directory: folder), camera: nil,
+                        eventLog: try EventLog(directory: folder)) { _ in Issue.record("unexpected hardware command") }
+      api.pairing = pairing
+      api.viewers = viewers
+      api.relay = relay
+      api.pushesEnabled = false
+      api.scope = scope
+      return api
+    }
+    let original = try endpoint(directory, home, .init(root: directory, record: a, legacy: true))
+    let additional = try endpoint(child, other, binding)
+    let auth: HTTPFields = [.authorization: "Bearer \(first)"]
+    let otherPhone: HTTPFields = [.authorization: "Bearer \(second)"]
+    let extra = "/v2/printers/\(b.id)/notifications"
+    let primary = "/v2/printers/\(a.id)/notifications"
+    let bID = b.id
+    let grant = try JSONEncoder().encode(PrinterNotificationRequest(scope: scope, enabled: true))
+    let withdraw = try JSONEncoder().encode(PrinterNotificationRequest(scope: scope, enabled: false))
+    let off = try JSONEncoder().encode(PrinterNotificationRequest(scope: "original", enabled: false))
+    let mute = try JSONEncoder().encode(PrinterNotificationRequest(scope: scope, options: .init(muted: [.firstLayer])))
+    try await Application(router: original.router(companions: [additional])).test(.router) { client in
+      try await client.execute(uri: extra, method: .post, body: .init(bytes: grant)) {
+        #expect($0.status == .unauthorized)
+      }
+      try await client.execute(uri: extra, method: .post, headers: otherPhone, body: .init(bytes: grant)) {
+        #expect($0.status == .notFound)
+      }
+      try await client.execute(uri: extra, method: .post, headers: auth, body: .init(bytes: off)) {
+        #expect($0.status == .notFound)
+      }
+      try await client.execute(uri: primary, method: .post, headers: auth, body: .init(bytes: grant)) {
+        #expect($0.status == .notFound)
+      }
+      try await client.execute(uri: extra, method: .post, headers: auth, body: .init(bytes: grant)) {
+        #expect($0.status == .conflict)
+      }
+      try await home.enable(first)
+      try await client.execute(uri: primary, method: .post, headers: auth, body: .init(bytes: off)) {
+        #expect($0.status == .ok)
+      }
+      try await client.execute(uri: extra, method: .post, headers: auth, body: .init(bytes: grant)) {
+        #expect($0.status == .ok)
+        #expect($0.headers[.init("X-Clawprint-Printer")!] == bID)
+        #expect($0.headers[.cacheControl] == "no-store")
+        let saved = try JSONDecoder().decode(PrinterNotificationState.self, from: Data($0.body.readableBytesView))
+        #expect(saved.enabled && saved.registered && saved.inherited && saved.scope == scope)
+      }
+      try await client.execute(uri: extra, method: .post, headers: auth, body: .init(bytes: mute)) {
+        let saved = try JSONDecoder().decode(PrinterNotificationState.self, from: Data($0.body.readableBytesView))
+        #expect(saved.options.muted == [.firstLayer] && !saved.inherited)
+      }
+      try await client.execute(uri: extra, method: .post, headers: auth, body: .init(bytes: withdraw)) {
+        let saved = try JSONDecoder().decode(PrinterNotificationState.self, from: Data($0.body.readableBytesView))
+        #expect(!saved.enabled)
+      }
+      let config = try await home.preference(for: first, input: .init(scope: "original"))
+      #expect(config.registered && !config.enabled && config.options.muted.isEmpty)
+      var changed = manifest
+      changed.printers[1].grants = [:]
+      try JSONEncoder().encode(changed).write(to: catalog, options: .atomic)
+      try await client.execute(uri: extra, method: .post, headers: auth, body: .init(bytes: grant)) {
+        #expect($0.status == .notFound)
+      }
+    }
+  }
+
+  @Test func directRegistrationHTTPUnderstandsBothPhoneFormats() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DeviceStore(directory: directory)
+    let api = HTTPAPI(apiToken: first, monitor: Monitor(), store: store, camera: nil,
+                      eventLog: try EventLog(directory: directory)) { _ in Issue.record("unexpected hardware command") }
+    let auth: HTTPFields = [.authorization: "Bearer \(first)"]
+    let base = #"{"environment":"sandbox","token":"\#(second)"}"#
+    let active = #"{"environment":"sandbox","token":"\#(second)","claim":{"proof":"\#(first)","sequence":1}}"#
+    let leave = #"{"token":"\#(second)","claim":{"proof":"\#(first)","sequence":2}}"#
+    try await Application(router: api.router()).test(.router) { client in
+      for data in [base, active] {
+        try await client.execute(uri: "/v1/devices", method: .post, headers: auth, body: .init(string: data)) {
+          #expect($0.status == .ok)
+        }
+      }
+      #expect(await store.devices.count == 1)
+      #expect(await store.devices.first?.sequence == 1)
+      try await client.execute(uri: "/v1/devices/unregister", method: .post, headers: auth, body: .init(string: leave)) {
+        #expect($0.status == .noContent)
+      }
+      try await client.execute(uri: "/v1/devices", method: .post, headers: auth, body: .init(string: active)) {
+        #expect($0.status == .conflict)
+      }
+      #expect(await store.devices.isEmpty)
+    }
   }
 
   @Test func noPushUntilExplicitConsent() async throws {
