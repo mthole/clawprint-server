@@ -23,17 +23,19 @@ if arguments.count == 2, arguments[1] == "check-data" {
     let path = ProcessInfo.processInfo.environment["CLAWPRINT_DATA"] ?? "/data"
     let dir = URL(fileURLWithPath: path, isDirectory: true)
     do {
-        guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("filament.json").path) else {
-            print("No filament inventory in this volume")
-            exit(2)
+        for dir in try PrinterRegistry.checkDirectories(root: dir) {
+            guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("filament.json").path) else {
+                print("No filament inventory in this volume")
+                exit(2)
+            }
+            let inventory = try FilamentStore(directory: dir)
+            let registry = try DeviceStore(directory: dir)
+            let ui = await inventory.view
+            let state = await registry.state
+            print("Inventory readable. Rolls \(ui.rolls.count), stored \(ui.stored.count), units \(ui.units.count).")
+            print("Auto-dry \(ui.autoDry), threshold \(ui.threshold)%, deductions \(ui.deduct).")
+            print("Notification registry readable. Devices \(state.devices.count), channels \(state.channels.count).")
         }
-        let inventory = try FilamentStore(directory: dir)
-        let registry = try DeviceStore(directory: dir)
-        let ui = await inventory.view
-        let state = await registry.state
-        print("Inventory readable. Rolls \(ui.rolls.count), stored \(ui.stored.count), units \(ui.units.count).")
-        print("Auto-dry \(ui.autoDry), threshold \(ui.threshold)%, deductions \(ui.deduct).")
-        print("Notification registry readable. Devices \(state.devices.count), channels \(state.channels.count).")
         exit(0)
     } catch {
         print("Cannot open this data version. Keep the current service running.")
@@ -87,62 +89,17 @@ do {
 }
 
 let environment = ProcessInfo.processInfo.environment
-let paired = environment["CLAWPRINT_PAIRING"] == "1"
-let controls = environment["CLAWPRINT_CONTROLS"] == "1"
 let tlsDirectory = environment["CLAWPRINT_TLS"]
-let usage = environment["CLAWPRINT_USAGE"] == "1"
-let log = try EventLog(directory: config.dataDirectory)
-let monitor = Monitor()
-let native = paired || environment["CLAWPRINT_NATIVE"] == "1"
-let filament = try FilamentStore(directory: config.dataDirectory, standalone: native, controls: controls, usage: usage)
-let store = try DeviceStore(directory: config.dataDirectory)
-let savedPlanner = await store.state.planner
-let pushes: PushCoordinator? = paired ? nil : try config.apns.map {
-    PushCoordinator(sender: try APNsClient(credentials: $0), store: store, planner: savedPlanner, logger: logger)
+let registry: PrinterRegistry
+do {
+    registry = try await PrinterRegistry(config: config, environment: environment, logger: logger)
+} catch {
+    logger.critical("Cannot open the printer registry. Check the original serial, data, access rights and exclusive writer.")
+    exit(1)
 }
-if pushes == nil { logger.info("Local mode. Events are available in the app.") }
-let connection = PrinterConnection(config: config, monitor: monitor, logger: logger)
-let camera = try config.go2rtc.map { try Camera(go2rtc: $0, dataDirectory: config.dataDirectory) }
-let viewers = try Viewers(directory: config.dataDirectory)
-let registry = paired ? try Pairing(directory: config.dataDirectory) : nil
-let relay: NotificationRelay? = paired && environment["CLAWPRINT_RELAY"] != "0"
-    ? try NotificationRelay(directory: config.dataDirectory) : nil
-let api = (paired ? "" : config.apiToken).map {
-    var endpoint = HTTPAPI(apiToken: $0, monitor: monitor, store: store, camera: camera, eventLog: log, filament: filament,
-            sendCommand: { command in try await connection.send(command) },
-            onRegister: { device in await pushes?.registered(device) })
-    endpoint.viewers = viewers
-    endpoint.webDirectory = URL(fileURLWithPath: environment["CLAWPRINT_WEB"] ?? "/app/web", isDirectory: true)
-    endpoint.behindProxy = tlsDirectory == nil
-    if let labels = environment["CLAWPRINT_AMS_LABELS"] {
-        endpoint.unitNames = (try? JSONDecoder().decode([String:String].self, from: Data(labels.utf8))) ?? [:]
-    }
-    endpoint.pairing = registry
-    endpoint.relay = relay
-    endpoint.pushesEnabled = pushes != nil && !paired
-    endpoint.name = String((environment["PRINTER_NAME"] ?? "H2C").prefix(40))
-    endpoint.commandsEnabled = controls
-    endpoint.usageEnabled = usage
-    return endpoint
-}
-if api == nil { logger.warning("no CLAWPRINT_API_TOKEN: the API is off") }
-
 await withTaskGroup(of: Void.self) { group in
-    group.addTask { await connection.run() }
-    let cameraMode = CameraMode(setting: environment["CLAWPRINT_CAMERA_MODE"])
-    if let camera, cameraMode != .onDemand {
-        group.addTask {
-            while !Task.isCancelled {
-                if await cameraMode.shouldWarm(printing: monitor.snapshot?.isPrinting == true,
-                                               reported: monitor.lastReportAt, now: Date()) {
-                    await camera.keepVideoWarm()
-                }
-                try? await Task.sleep(for: .seconds(3))
-            }
-        }
-    }
-    if let relay { group.addTask { await relay.run() } }
-    if let api {
+    group.addTask { await registry.run() }
+    if let router = registry.router() {
         group.addTask {
 
             // Hummingbird handles SIGTERM. When the API stops, for that or a failure, the whole
@@ -161,7 +118,7 @@ await withTaskGroup(of: Void.self) { group in
                     }
                     builder = .http1()
                 }
-                let app = Application(responder: api.router().buildResponder(), server: builder,
+                let app = Application(responder: router.buildResponder(), server: builder,
                     configuration: .init(address: .hostname("0.0.0.0", port: config.port)), logger: logger)
                 try await app.runService()
                 logger.notice("API stopped; exiting")
@@ -171,56 +128,5 @@ await withTaskGroup(of: Void.self) { group in
                 exit(1)
             }
         }
-    }
-    group.addTask {
-        for await emitted in monitor.events {
-            let event = emitted.event
-            logger.notice("event \(event.kind.rawValue)")
-            do { try await log.append(event) } catch { logger.error("couldn't log event: \(error)") }
-            // At most 6 s: the alert's extension fetches the still when the alert arrives.
-            if event.wantsSnapshot, let camera {
-                do { try await camera.keepFrame(for: event.id) } catch { logger.warning("no frame for the alert: \(error)") }
-            }
-            relay?.submit(.event(event, emitted.snapshot))
-            await pushes?.handle(event, snapshot: emitted.snapshot)
-        }
-    }
-    group.addTask {
-        while !Task.isCancelled {
-            if let p = await monitor.snapshot, let last = await monitor.lastReportAt, Date.now.timeIntervalSince(last) < 15 {
-                do {
-                    let recent = (try? await log.recent()) ?? []
-                    let changes = try await filament.observe(p,events:recent)
-                    if let alert = changes.alert { await monitor.reportShortage(alert) }
-                    for unit in changes.confirmed { relay?.submit(.drying); await pushes?.dryerConfirmed(unit) }
-                    for command in changes.commands where controls {
-                        guard let current = await monitor.snapshot, let stamp = await monitor.lastReportAt,
-                              Date.now.timeIntervalSince(stamp) < 15,
-                              await filament.canStart(command, snapshot:current) else { continue }
-                        try await connection.send(command)
-                    }
-                } catch { logger.error("Unable to persist filament state or request drying") }
-            }
-            try? await Task.sleep(for:.seconds(3))
-        }
-    }
-    // Live Activity progress, checked every 10 s (the planner sends at most once a minute).
-    group.addTask {
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(10))
-            // Only on fresh reports: refreshing a stale snapshot would hide an offline printer.
-            if let s = await monitor.snapshot, let last = await monitor.lastReportAt, Date().timeIntervalSince(last) < 30 {
-                relay?.submit(.tick(s))
-                await pushes?.progress(s)
-            } else {
-                relay?.submit(.tick(nil))
-            }
-        }
-    }
-    group.addTask {
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(5))
-            await monitor.tick(now: Date())
-        }
-    }
+    } else { logger.warning("No API token. The API is off.") }
 }

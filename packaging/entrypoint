@@ -310,17 +310,29 @@ def main(args):
         if not CODE.is_file() and not (ENV.get("CLAWPRINT_PROXY") == "1" and
                                        "PRINTER_ACCESS_CODE_FILE" not in ENV and ENV.get("PRINTER_ACCESS_CODE")):
             stop("Run ./clawprint setup to configure LAN access.")
+        from printers import camera_sources
+        camera_sources()
         if ENV.get("CLAWPRINT_USAGE") == "1":
-            put(DATA / "request.json", "null")
             worker = {k: v for k, v in ENV.items() if k in
                       ("PRINTER_ACCESS_CODE", "PRINTER_ACCESS_CODE_FILE", "PRINTER_HOST", "CLAWPRINT_DATA", "PATH")}
+            worker["CLAWPRINT_USAGE_AFTER"] = str(time.time_ns())
             subprocess.Popen([sys.executable, "/app/usage.py"], env=worker)
         os.execv("/app/clawprint-server", ["clawprint-server"])
     elif cmd == "usage":
         if ENV.get("CLAWPRINT_USAGE") != "1":
             stop("Enable filament usage before supplying a slice.")
+        from printers import load, pick
         from usage import import_slice
-        import_slice(DATA, sys.stdin.buffer)
+        catalog = load()
+        if len(args) == 1 and sum(not p["removed"] for p in catalog["printers"]) != 1:
+            stop("Choose the printer explicitly with ./clawprint import-slice ID.")
+        record = pick(catalog, args[1] if len(args) == 2 else catalog["legacyPrinterID"])
+        if not record["enabled"] or not (record["id"] == catalog["legacyPrinterID"] or record["usage"]):
+            stop("Enable file accounting on this printer first.")
+        import_slice(DATA / "printers" / record["id"], sys.stdin.buffer)
+    elif cmd == "printers":
+        from printers import operate
+        operate(args[1:])
     elif cmd == "check-data":
         os.execv("/app/clawprint-server", ["clawprint-server", "check-data"])
     elif cmd == "health":
@@ -353,5 +365,5 @@ def main(args):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (ValueError, OSError, subprocess.CalledProcessError, http.client.HTTPException):
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.CalledProcessError, http.client.HTTPException):
         stop("Clawprint could not complete this check. Check service health, configuration and volume permissions.")

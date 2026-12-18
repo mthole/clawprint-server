@@ -144,12 +144,19 @@ public actor NotificationRelay {
     }
   }
 
-  public init(directory: URL) throws {
-    try self.init(directory: directory, transport: HostedRelay())
+  static func validateSavedState(in directory: URL) throws {
+    let file = directory.appendingPathComponent("relay-state.json")
+    if FileManager.default.fileExists(atPath: file.path) {
+      _ = try JSONDecoder().decode(State.self, from: Data(contentsOf: file))
+    }
   }
 
-  init(directory: URL, transport: any RelayTransport) throws {
-    self.directory = directory.appendingPathComponent("pairing")
+  public init(directory: URL, installation: URL? = nil) throws {
+    try self.init(directory: directory, transport: HostedRelay(), installation: installation)
+  }
+
+  init(directory: URL, transport: any RelayTransport, installation: URL? = nil) throws {
+    self.directory = (installation ?? directory).appendingPathComponent("pairing")
     self.file = directory.appendingPathComponent("relay-state.json")
     self.transport = transport
     if FileManager.default.fileExists(atPath: file.path) {

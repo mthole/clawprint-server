@@ -1,6 +1,27 @@
 import AsyncHTTPClient
 import Foundation
 import NIOCore
+import Synchronization
+
+/// A live camera may only serve the current, identified MQTT connection.
+/// A new session cannot read the previous session's JPEG cache or HLS window.
+final class CameraSession: Sendable {
+    private let report = Mutex<(UUID, ContinuousClock.Instant)?>(nil)
+    private let unmanaged: UUID?
+
+    init(unmanaged: Bool = false) { self.unmanaged = unmanaged ? UUID() : nil }
+
+    func verified() {
+        report.withLock { previous in
+            let now = ContinuousClock.now
+            previous = (previous.flatMap { $0.1 > now ? $0.0 : nil } ?? UUID(), now + .seconds(35))
+        }
+    }
+    func disconnect() { report.withLock { $0 = nil } }
+    var id: UUID? {
+        unmanaged ?? report.withLock { $0.flatMap { $0.1 > .now ? $0.0 : nil } }
+    }
+}
 
 /// Server-wide preference. A missing or misspelled value never starts an idle camera.
 public enum CameraMode: String, Sendable {
@@ -31,11 +52,14 @@ public actor Camera {
     nonisolated let video: LiveVideo
     private let directory: URL
     private let http: HTTPClient
-    private var decoding: Task<Data, Error>?
-    private var cached: (frame: Data, at: ContinuousClock.Instant)?
+    private let session: CameraSession
+    private var decoding: (session: UUID, task: Task<Data, Error>)?
+    private var cached: (session: UUID, frame: Data, at: ContinuousClock.Instant)?
 
-    public init(go2rtc: URL, stream: String = "printer", dataDirectory: URL, http: HTTPClient = noRedirectClient) throws {
-        self.video = LiveVideo(base: go2rtc, stream: stream, http: http)
+    public init(go2rtc: URL, stream: String = "printer", dataDirectory: URL, http: HTTPClient = noRedirectClient, monitor: Monitor? = nil) throws {
+        let session = monitor?.videoSession ?? CameraSession(unmanaged: true)
+        self.session = session
+        self.video = LiveVideo(base: go2rtc, stream: stream, http: http, session: session)
         self.go2rtc = go2rtc
         self.stream = stream
         self.directory = dataDirectory.appendingPathComponent("snapshots", isDirectory: true)
@@ -52,13 +76,20 @@ public actor Camera {
     public func frame() async throws -> Data {
         // One cold start and JPEG conversion even when a dashboard, a phone
         // and an event snapshot all arrive at the same time.
-        if let cached, cached.at.duration(to: .now) < .milliseconds(500) { return cached.frame }
-        if let decoding { return try await decoding.value }
-        let task = Task { try await self.decodeFrame() }
-        decoding = task
-        defer { decoding = nil }
+        guard let epoch = session.id else { throw LiveVideo.Failure.unavailable }
+        if let cached, cached.session == epoch, cached.at.duration(to: .now) < .milliseconds(500) { return cached.frame }
+        let task: Task<Data, Error>
+        if let decoding, decoding.session == epoch {
+            task = decoding.task
+        } else {
+            decoding?.task.cancel()
+            task = Task { try await self.decodeFrame() }
+            decoding = (epoch, task)
+        }
+        defer { if decoding?.session == epoch { decoding = nil } }
         let data = try await task.value
-        cached = (data, .now)
+        guard session.id == epoch else { throw LiveVideo.Failure.unavailable }
+        cached = (epoch, data, .now)
         return data
     }
 
@@ -100,8 +131,10 @@ public actor Camera {
 
     /// Deletes stills older than a day.
     static func prune(_ directory: URL, now: Date = Date()) {
+        guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for file in files {
+        for file in files where file.pathExtension == "jpg" {
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
             let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
             if now.timeIntervalSince(modified) > 24 * 3600 { try? FileManager.default.removeItem(at: file) }
         }

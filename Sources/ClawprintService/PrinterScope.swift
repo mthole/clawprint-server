@@ -1,0 +1,73 @@
+import Foundation
+
+/// A startup snapshot with live grant checks. Adding a target never changes
+/// another request's destination. A policy change retires the old generation.
+struct PrinterScope: Sendable {
+    let root: URL
+    let record: PrinterRecord
+    let legacy: Bool
+
+    var id: String { record.id }
+    var prefix: String { "v2/printers/" + id }
+    var stream: String { legacy ? "printer" : record.stream }
+
+    func current() -> PrinterRecord? {
+        guard record.active, let catalog = try? Installation.read(root), catalog.schema == 1,
+              (catalog.legacyPrinterID == id) == legacy else { return nil }
+        let matches = catalog.printers.filter { $0.id == id }
+        guard matches.count == 1, var value = matches.first else { return nil }
+        // The only mutable part of a live record is its access list.
+        let grants = value.grants
+        value.grants = record.grants
+        guard value == record else { return nil }
+        value.grants = grants
+        return value
+    }
+
+    var active: Bool { current() != nil }
+
+    func permit(_ principal: PrinterPrincipal) -> PrinterPermit? {
+        guard let live = current(), principal.valid() else { return nil }
+        let grant: PrinterRecord.Grant
+        if legacy {
+            grant = .init(edit: true, nonce: record.generation)
+        } else {
+            guard let saved = live.grants[principal.key], PrinterRecord.validID(saved.nonce) else { return nil }
+            grant = saved
+        }
+        let key = Pairing.digest([id, record.generation, principal.key, grant.nonce].joined(separator: "/"))
+        return PrinterPermit(scope: self, principal: principal, key: key, edit: grant.edit && principal.canEdit)
+    }
+}
+
+/// Only a digest is used to name a grant. Re-creating an HA or camera user
+/// with the same display name does not restore the old credential's grants.
+struct PrinterPrincipal: Sendable {
+    let key: String
+    let canEdit: Bool
+    let valid: @Sendable () -> Bool
+
+    init(kind: String, credential: String, canEdit: Bool, valid: @escaping @Sendable () -> Bool = { true }) {
+        self.key = Pairing.digest(kind + "-" + Pairing.digest(credential))
+        self.canEdit = canEdit
+        self.valid = valid
+    }
+}
+
+struct PrinterPermit: Sendable {
+    let scope: PrinterScope
+    let principal: PrinterPrincipal
+    let key: String
+    let edit: Bool
+
+    func valid(write: Bool = false) -> Bool {
+        guard let current = scope.permit(principal), current.key == key else { return false }
+        return !write || (current.edit && edit)
+    }
+
+    /// Both clients must present the version they reviewed, even for identical
+    /// jobs on identically named machines. A new grant cannot reuse an old plan.
+    func target(version: UUID) -> String {
+        Pairing.digest(key + "/" + version.uuidString)
+    }
+}

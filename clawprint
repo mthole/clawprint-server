@@ -2,7 +2,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
-version=0.6.0
+version=0.7.0-dev
 release="https://github.com/mthole/clawprint-server/releases/download/v$version"
 export CLAWPRINT_IMAGE_TAG="$version"
 image="clawprint-server:$version"
@@ -18,7 +18,16 @@ Clawprint for H2C on Linux
   ./clawprint pair --text         Pipe a five-minute pairing code to a clipboard
   ./clawprint web                 Pair one read-only browser
   ./clawprint web --edit          Pair a browser for controls and inventory
-  ./clawprint import-slice         Read a matching Studio estimate from stdin
+  ./clawprint printers            List IDs, permissions and camera preferences
+  ./clawprint printers add        Add another H2C privately
+  ./clawprint printers grant ID CLIENT [--edit]  Give this client access
+  ./clawprint printers revoke ID CLIENT          Revoke this printer only
+  ./clawprint printers rename ID NAME            Change the display name
+  ./clawprint printers update ID                 Update address or code
+  ./clawprint printers enable|disable|remove ID  Manage monitoring
+  ./clawprint printers controls|usage ID on|off  Choose allowed features
+  ./clawprint printers camera-mode ID on-demand|printing|always
+  ./clawprint import-slice [ID]   Read a matching Studio estimate from stdin
   ./clawprint camera-mode [on-demand|printing|always]  View or set the shared video buffer policy
   ./clawprint camera NAME         Add a camera-only client such as Home Assistant
   ./clawprint homeassistant NAME  Pair a read-only Home Assistant integration
@@ -109,7 +118,7 @@ setup() {
     read -r serial
     printf '%s\n' "$serial" | grep -Eq '^[A-Za-z0-9]{8,32}$' || fail "Check the printer serial."
     if [ -f .env ]; then
-        grep -Fxq "PRINTER_SERIAL=$serial" .env || confirm "The serial changed. Continue only to correct a typo on the same printer. A different printer needs a separate project and volume."
+        grep -Fxq "PRINTER_SERIAL=$serial" .env || fail "The original serial is fixed. Use ./clawprint printers add for another H2C."
         if ! grep -Fxq "CLAWPRINT_HOST=$server" .env; then
             echo "The host address changed. Run ./clawprint rotate after setup and pair again."
         fi
@@ -157,6 +166,59 @@ EOF
     mv .env.next .env
     start
 }
+printers() {
+    case "${1:-list}" in
+        list) operator printers list; return;;
+        grant|revoke)
+            if [ "${4:-}" = --edit ]; then
+                confirm "Allow this editor or phone to change inventory and use enabled controls on printer ${2:-?}?"
+            fi
+            operator printers "$@"
+            return;;
+        add|update)
+            if [ "$1" = add ]; then
+                [ "$#" -eq 1 ] || fail "Use ./clawprint printers add. Do not put codes in arguments."
+            else
+                [ "$#" -eq 2 ] || fail "Use ./clawprint printers update ID."
+            fi
+            [ -t 0 ] || fail "Run interactively so the LAN code stays private."
+            printf 'H2C IPv4 address > '
+            read -r address
+            validate_ip "$address"
+            if [ "$1" = add ]; then
+                printf 'Serial number > '
+                read -r serial
+                printf 'Display name > '
+                read -r label
+            fi
+            confirm "This verifies the H2C over MQTT and restarts monitoring for all printers. Printing continues."
+            printf 'LAN access code (hidden) > '
+            mode=$(stty -g)
+            trap 'stty "$mode"' EXIT
+            trap 'exit 130' INT TERM HUP
+            stty -echo
+            IFS= read -r access
+            stty "$mode"
+            trap - EXIT INT TERM HUP
+            echo
+            if [ "$1" = add ]; then
+                printf '%s\n' "$label" "$address" "$serial" "$access" | operator printers add
+            else
+                printf '%s\n' "$address" "$access" | operator printers update "$2"
+            fi
+            unset access;;
+        disable|remove)
+            [ "$#" -eq 2 ] || fail "Specify the printer ID."
+            confirm "This will $1 printer $2 from monitoring. Printing and drying will continue without alerts. Removing permanently retires its ID and grants. Its local history stays on disk."
+            operator printers "$@";;
+        enable|controls|usage|rename|camera-mode)
+            confirm "Apply $1 to printer ${2:-?} and briefly restart monitoring? Enabling controls lets authorized editors and phones operate this printer."
+            operator printers "$@";;
+        *) fail "Use ./clawprint help to see printer commands.";;
+    esac
+    compose up --detach --wait --wait-timeout 90 --force-recreate
+    operator printers list
+}
 case "$1" in
     setup) setup; exit;;
     build) [ -f Dockerfile ] || fail "Download the source repository to build from source."
@@ -176,7 +238,8 @@ case "$1" in
             '') operator pair;;
             *) usage; exit 2;;
         esac;;
-    import-slice) [ "$#" -eq 1 ] || fail "Pipe a Studio estimate on stdin."; operator usage;;
+    printers) shift; printers "$@";;
+    import-slice) [ "$#" -le 2 ] || fail "Pipe a Studio estimate on stdin and optionally supply the printer ID."; shift; operator usage "$@";;
     web|camera|viewers|homeassistant)
         case "$1" in
             web) [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --edit ]; } || fail "Run ./clawprint web or ./clawprint web --edit.";;
@@ -208,7 +271,7 @@ case "$1" in
         if [ "$1" = controls ]; then
             key=CLAWPRINT_CONTROLS
             if [ "$value" = 1 ]; then
-                confirm "All paired phones will be able to control the printer, including stopping jobs and managing drying."
+                confirm "Enable controls for the original printer and any additional printer that already allows them. Authorized editors and phones can stop jobs and manage drying."
             fi
         elif [ "$1" = notifications ]; then
             key=CLAWPRINT_RELAY

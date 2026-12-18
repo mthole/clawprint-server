@@ -1,5 +1,6 @@
 import BambuKit
 import Foundation
+import Synchronization
 
 /// Holds what the service knows about the printer: its merged state and the event engine.
 /// Fed raw MQTT payloads by `PrinterConnection`. Events go out on `events`, so a slow consumer
@@ -12,10 +13,34 @@ public actor Monitor {
         public var snapshot: PrinterSnapshot?
     }
 
+    nonisolated let videoSession = CameraSession()
     private var state = PrinterState()
     private var alerts = CurrentAlerts()
-    private var version = UUID()
+    /// Retained by work crossing actor boundaries. A new job, tray, command
+    /// reservation or disconnect invalidates the old report synchronously.
+    final class Revision: Sendable {
+        private let live = Mutex(true)
+        func end() { live.withLock { $0 = false } }
+        func current() -> Bool { live.withLock { $0 } }
+    }
+    struct Lease: Sendable {
+        let revision: Revision
+        let deadline: ContinuousClock.Instant
+        var current: Bool { .now < deadline && revision.current() }
+    }
+    private var revision = Revision()
+    private var version = UUID() {
+        didSet { revision.end(); revision = Revision() }
+    }
     private var lastCommand: Date?
+    private var awaitingBaseline = false
+    var ready: Bool { !awaitingBaseline && hasBaseline }
+
+    func disconnected() {
+        videoSession.disconnect()
+        awaitingBaseline = true
+        version = UUID()
+    }
 
     struct Report: Sendable {
         let printer: PrinterSnapshot?
@@ -23,24 +48,28 @@ public actor Monitor {
         let alerts: [ClawprintAPI.PrinterAlert]
         let version: UUID
         var firstLayerChecked = false
+        var ready = true
 
         func recent(at now: Date, within limit: TimeInterval) -> Bool {
-            guard printer != nil, let last else { return false }
+            guard ready, printer != nil, let last else { return false }
             return (-1..<limit).contains(now.timeIntervalSince(last))
         }
     }
 
     var report: Report { Report(printer:snapshot,last:lastReportAt,alerts:alerts.list,version:version,
-                                firstLayerChecked:engine.firstLayerChecked) }
+                                firstLayerChecked:engine.firstLayerChecked,ready:ready) }
 
-    func setAlert(_ change: ClawprintAPI.AlertChange, at date: Date = .now) throws {
+    func setAlert(_ change: ClawprintAPI.AlertChange, at date: Date = .now, authorization: PrinterAuthorization = .init()) throws {
+        try authorization.requireCurrent()
+        if let v = authorization.version { try checkVersion(v, reserve: false, now: date) }
         guard report.recent(at:date,within:30) else { throw InventoryConflict("Waiting for fresh printer status.") }
         try alerts.set(change)
     }
 
     /// Reserve once after confirmation. Two simultaneous editors can't both
     /// send a command for the same state before the printer responds.
-    func checkVersion(_ expected: UUID, reserve: Bool, now: Date = .now) throws {
+    @discardableResult
+    func checkVersion(_ expected: UUID, reserve: Bool, now: Date = .now) throws -> Lease {
         guard expected == version, report.recent(at:now,within:12) else {
             throw InventoryConflict("The printer status changed. Reopen the control and check again.")
         }
@@ -51,13 +80,15 @@ public actor Monitor {
             lastCommand = now
             version = UUID()
         }
+        let age = max(0, now.timeIntervalSince(lastReportAt ?? now))
+        return Lease(revision: revision, deadline: .now + .seconds(min(3, 12 - age)))
     }
     private var engine = EventEngine()
     public nonisolated let events: AsyncStream<Emitted>
     private let continuation: AsyncStream<Emitted>.Continuation
 
     public init() {
-        (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
+        (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(256))
     }
 
     public var snapshot: PrinterSnapshot? { hasBaseline ? state.snapshot : nil }
@@ -73,7 +104,16 @@ public actor Monitor {
     public func receive(_ payload: Data, at now: Date) -> [PrinterEvent] {
         let previous = snapshot
         let gap = lastReportAt.map { now.timeIntervalSince($0) } ?? .infinity
-        guard (try? state.apply(data: payload)) == .status, hasBaseline else { return [] }
+        if awaitingBaseline {
+            var incoming = PrinterState()
+            guard (try? incoming.apply(data: payload)) == .status, incoming.raw["msg"]?.int == 0,
+                  incoming.raw["gcode_state"] != nil else { return [] }
+            state = incoming
+            awaitingBaseline = false
+        } else {
+            guard (try? state.apply(data: payload)) == .status, hasBaseline else { return [] }
+        }
+        videoSession.verified()
         let fresh = state.snapshot
         let newJob = previous?.isPrinting != fresh.isPrinting ||
             (previous?.taskID != nil && fresh.taskID != nil && previous?.taskID != fresh.taskID) ||

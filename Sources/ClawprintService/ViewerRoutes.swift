@@ -7,13 +7,15 @@ extension HTTPAPI {
     private static let cookieName = "__Host-clawprint"
 
     private static func webToken(_ request: Request) -> String {
+        var matched: String?
         for part in (request.headers[.cookie] ?? "").split(separator: ";") {
             let value = part.trimmingCharacters(in: .whitespaces)
             if value.hasPrefix(cookieName + "=") {
-                return String(value.dropFirst(cookieName.count + 1))
+                guard matched == nil else { return "" }
+                matched = String(value.dropFirst(cookieName.count + 1))
             }
         }
-        return ""
+        return matched ?? ""
     }
 
     private static func sameOrigin(_ request: Request) -> Bool {
@@ -29,7 +31,7 @@ extension HTTPAPI {
         return Response(status: .noContent, headers: [.setCookie: cookie, .cacheControl: "no-store"])
     }
 
-    func addViewerRoutes(_ router: Router<BasicRequestContext>, viewers: Viewers) {
+    func addViewerRoutes(_ router: Router<BasicRequestContext>, viewers: Viewers, printers: [HTTPAPI]) {
         let api = self
         // Only the small set of bundled files is addressable. No paths come from a request.
         if let webDirectory {
@@ -68,37 +70,83 @@ extension HTTPAPI {
             try await viewers.signOut(Self.webToken(request))
             return Self.sessionResponse(nil)
         }
-        router.get("watch/status") { request, _ in
+        addReaderRoutes(router, viewers: viewers, scoped: false)
+        guard scope != nil else { return }
+        router.get("watch/printers") { request, _ in
+            let token = Self.webToken(request)
+            guard api.isViewerTransport(request), let role = await viewers.role(token) else {
+                return Response(status: .unauthorized, headers: [.cacheControl: "no-store"])
+            }
+            return try json(await PrinterList(printers, for: viewers.principal(token, role: role), instance: viewers.instanceID))
+        }
+        router.get("ha/printers") { request, _ in
+            guard api.isViewerTransport(request),
+                  let home = await viewers.homeReader(request.headers[.authorization] ?? "") else {
+                return Response(status: .unauthorized, headers: [.cacheControl: "no-store"])
+            }
+            return try json(await PrinterList(printers, for: home, instance: viewers.instanceID, home: true))
+        }
+        for endpoint in printers where endpoint.scope?.record.active == true {
+            endpoint.addReaderRoutes(router, viewers: viewers, scoped: true)
+        }
+    }
+
+    private func addReaderRoutes(_ router: Router<BasicRequestContext>, viewers: Viewers, scoped: Bool) {
+        let api = self
+        let suffix = scoped ? "/printers/" + (scope?.id ?? "") : ""
+        let web = router.group(RouterPath("watch" + suffix))
+        web.get("status") { request, _ in
             guard api.isViewerTransport(request), let role = await viewers.role(Self.webToken(request)) else {
                 return Response(status: .unauthorized, headers: [.cacheControl: "no-store"])
             }
-            let status = await ViewerStatus(api,role:role)
+            let principal = viewers.principal(Self.webToken(request), role: role)
+            let permit = api.scope?.permit(principal)
+            guard api.scope == nil || permit != nil else { return Response(status: .notFound) }
+            let status = await ViewerStatus(api, role: permit?.edit == false ? .viewer : role, permit: scoped ? permit : nil)
+            guard permit?.valid() != false else { return Response(status: .notFound) }
             let data = try JSONEncoder().encode(status)
             return Response(status: .ok, headers: [.contentType: "application/json", .cacheControl: "no-store"],
                             body: .init(byteBuffer: ByteBuffer(bytes: data)))
         }
-        router.post("watch/edit/:step") { request, context in
+        web.post("edit/:step") { request, context in
             let token = Self.webToken(request)
             guard api.isViewerTransport(request), Self.sameOrigin(request),
                   request.headers[.init("X-Clawprint-Editor")!] == "1",
                   await viewers.role(token) == .editor else { return Response(status:.forbidden) }
+            let permit = api.scope?.permit(viewers.principal(token, role: .editor))
+            guard api.scope == nil || permit != nil else { return Response(status: .notFound) }
+            guard permit?.edit != false else { return Response(status: .forbidden) }
+            let target = request.headers[.init("X-Clawprint-Target")!]
+            var access = PrinterAuthorization(permit: permit)
+            if scoped, let permit {
+                let report = await api.monitor.report
+                access.version = report.version
+                guard constantTimeEqual(target ?? "", permit.target(version: report.version)) else {
+                    return try json(ClawprintAPI.Problem(error:"Printer status changed. Check again."), status: .conflict)
+                }
+            } else if target != nil { return Response(status: .conflict) }
             guard let bytes = try? await request.body.collect(upTo:4096) else { return Response(status:.badRequest) }
             let data = Data(bytes.readableBytesView)
             do {
+                try access.requireCurrent()
+                if let expected = access.version {
+                    access.lease = try await api.monitor.checkVersion(expected, reserve: false)
+                }
                 switch try context.parameters.require("step") {
                 case "prepare":
                     let action = try JSONDecoder().decode(EditorAction.self,from:data)
                     let plan = try await action.plan(api)
-                    return try json(await viewers.preview(token,action:action,prompt:plan.prompt))
+                    let title = scoped ? api.name + " · " + String(api.scope?.id.prefix(6) ?? "").uppercased() : nil
+                    return try json(await viewers.preview(token, action: action, prompt: plan.prompt, permit: permit, name: title))
                 case "confirm":
                     let input = try JSONDecoder().decode([String:UUID].self,from:data)
                     guard input.count == 1, let id = input["id"] else { return Response(status:.badRequest) }
-                    let (action,prompt) = try await viewers.take(token,id:id)
-                    let sent = try await api.applyEditor(action,checked:prompt)
+                    let (action,prompt) = try await viewers.take(token,id:id,permit:permit)
+                    let sent = try await api.applyEditor(action,checked:prompt,authorization:access)
                     return try json(["sent":sent],status:sent ? .accepted : .ok)
                 case "alerts":
                     let change = try JSONDecoder().decode(ClawprintAPI.AlertChange.self,from:data)
-                    try await api.monitor.setAlert(change)
+                    try await api.monitor.setAlert(change,authorization:access)
                     return Response(status:.noContent)
                 default: return Response(status:.notFound)
                 }
@@ -112,29 +160,37 @@ extension HTTPAPI {
                 return try json(ClawprintAPI.Problem(error:"Couldn’t verify the change. Check the printer before trying again."),status:.serviceUnavailable)
             }
         }
-        router.get("watch/camera/**") { request, context in
-            guard api.isViewerTransport(request), await viewers.allowsWeb(Self.webToken(request)) else {
-                return Response(status: .unauthorized)
-            }
-            return try await api.video(context.parameters.getCatchAll().joined(separator: "/"), query: request.uri.query)
+        web.get("camera/**") { request, context in
+            let token = Self.webToken(request)
+            guard api.isViewerTransport(request), let role = await viewers.role(token) else { return Response(status: .unauthorized) }
+            let permit = api.scope?.permit(viewers.principal(token, role: role))
+            guard api.scope == nil || permit != nil else { return Response(status: .notFound) }
+            let response = try await api.video(context.parameters.getCatchAll().joined(separator: "/"), query: request.uri.query)
+            guard permit?.valid() != false else { return Response(status: .notFound) }
+            return response
         }
-        router.get("ha/status") { request, _ in
+        router.get(RouterPath("ha" + suffix + "/status")) { request, _ in
             guard api.isViewerTransport(request) else { return Response(status:.forbidden) }
-            guard await viewers.allowsHomeAssistant(request.headers[.authorization] ?? "") else {
+            guard let home = await viewers.homeReader(request.headers[.authorization] ?? "") else {
                 return Response(status:.unauthorized, headers:[.cacheControl:"no-store"])
             }
-            let status = try await HomeStatus(api,instance:viewers.instanceID)
+            let permit = api.scope?.permit(home)
+            guard api.scope == nil || permit != nil else { return Response(status: .notFound) }
+            let status = try await HomeStatus(api,instance:viewers.instanceID, printerID: scoped ? api.scope?.id : nil)
+            guard permit?.valid() != false else { return Response(status: .notFound) }
             let data = try JSONEncoder().encode(status)
             return Response(status:.ok,headers:[.contentType:"application/json",.cacheControl:"no-store"],
                             body:.init(byteBuffer:ByteBuffer(bytes:data)))
         }
-        router.get("live/**") { request, context in
+        router.get(RouterPath("live" + suffix + "/**")) { request, context in
             guard api.isViewerTransport(request) else { return Response(status: .forbidden) }
             let credential = request.headers[.authorization] ?? ""
-            guard await viewers.allowsVideo(credential) else {
+            guard let reader = await viewers.videoReader(credential) else {
                 return Response(status: .unauthorized, headers: [.wwwAuthenticate: "Basic realm=\"Clawprint camera\"",
                                                                  .cacheControl: "no-store"])
             }
+            let permit = api.scope?.permit(reader)
+            guard api.scope == nil || permit != nil else { return Response(status: .notFound) }
             let path = context.parameters.getCatchAll().joined(separator: "/")
             if path == "stream.ts", let live = api.camera?.video {
                 let id: String
@@ -145,7 +201,7 @@ extension HTTPAPI {
                                 body: .init { writer in
                     var part = first
                     while !Task.isCancelled {
-                        guard await viewers.allowsVideo(credential) else { break }
+                        guard reader.valid(), permit?.valid() != false, await live.current(id) else { break }
                         try await writer.write(ByteBuffer(bytes: part.bytes))
                         guard let next = try? await live.next(id, after: part.number) else { break }
                         part = next
@@ -153,7 +209,9 @@ extension HTTPAPI {
                     try await writer.finish(nil)
                 })
             }
-            return try await api.video(path, query: request.uri.query)
+            let response = try await api.video(path, query: request.uri.query)
+            guard reader.valid(), permit?.valid() != false else { return Response(status: .notFound) }
+            return response
         }
     }
 

@@ -16,7 +16,13 @@ actor LiveVideo {
     private let base: URL
     private let stream: String
     private let http: HTTPClient
+    private let session: CameraSession
+    private var source: UUID?
     private var epoch: String?
+
+    func current(_ id: String) -> Bool {
+        epoch == id && source != nil && source == session.id
+    }
     private var codecs: String?
     private var accessed = ContinuousClock.now
     private var segments: [Segment] = []
@@ -25,7 +31,8 @@ actor LiveVideo {
     private var retryAt = ContinuousClock.now
     private var retrySeconds = 2
 
-    init(base: URL, stream: String, http: HTTPClient) {
+    init(base: URL, stream: String, http: HTTPClient, session: CameraSession = .init(unmanaged: true)) {
+        self.session = session
         self.base = base
         self.stream = stream
         self.http = http
@@ -40,19 +47,24 @@ actor LiveVideo {
 
     private func startIfNeeded() {
         accessed = .now
-        guard epoch == nil else { return }
-        epoch = UUID().uuidString
-        Task { await self.run() }
+        guard let verified = session.id, epoch == nil || verified != source else { return }
+        let id = UUID().uuidString
+        source = verified
+        epoch = id
+        codecs = nil
+        segments.removeAll()
+        bytes = 0
+        Task { await self.run(id) }
     }
 
     private func attach() async throws -> (String, String) {
         startIfNeeded()
-        let id = epoch
+        guard let id = epoch, current(id) else { throw Failure.unavailable }
         let start = ContinuousClock.now
-        while codecs == nil, id == epoch, start.duration(to: .now) < .seconds(7) {
+        while codecs == nil, current(id), start.duration(to: .now) < .seconds(7) {
             try await Task.sleep(for: .milliseconds(60))
         }
-        guard let id, id == epoch, let codecs else { throw Failure.unavailable }
+        guard current(id), let codecs else { throw Failure.unavailable }
         return (id, codecs)
     }
 
@@ -76,7 +88,7 @@ actor LiveVideo {
 
     func next(_ id: String, after number: Int?) async throws -> Segment {
         let start = ContinuousClock.now
-        while epoch == id, start.duration(to: .now) < .seconds(7) {
+        while current(id), start.duration(to: .now) < .seconds(7) {
             accessed = .now
             if let number {
                 // End a stalled reader instead of joining two nonadjacent GOPs.
@@ -91,13 +103,13 @@ actor LiveVideo {
     }
 
     func playlist(_ id: String) async throws -> Data {
-        guard epoch == id else { throw Failure.missing }
+        guard current(id) else { throw Failure.missing }
         accessed = .now
         let start = ContinuousClock.now
-        while segments.isEmpty, epoch == id, start.duration(to: .now) < .seconds(7) {
+        while segments.isEmpty, current(id), start.duration(to: .now) < .seconds(7) {
             try await Task.sleep(for: .milliseconds(60))
         }
-        guard epoch == id, !segments.isEmpty else { throw Failure.unavailable }
+        guard current(id), !segments.isEmpty else { throw Failure.unavailable }
         let window = segments.suffix(6)
         var lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-INDEPENDENT-SEGMENTS",
                      "#EXT-X-TARGETDURATION:\(target)", "#EXT-X-MEDIA-SEQUENCE:\(window.first!.number)"]
@@ -109,7 +121,7 @@ actor LiveVideo {
     }
 
     func segment(_ id: String, number: Int) throws -> Data {
-        guard epoch == id, let part = segments.first(where: { $0.number == number }) else { throw Failure.missing }
+        guard current(id), let part = segments.first(where: { $0.number == number }) else { throw Failure.missing }
         accessed = .now
         return part.bytes
     }
@@ -121,20 +133,27 @@ actor LiveVideo {
         return Data(try await response.body.collect(upTo: limit).readableBytesView)
     }
 
-    private func run() async {
-        defer {
-            if accessed.duration(to: .now) < .seconds(8) {
-                retryAt = .now.advanced(by: .seconds(retrySeconds))
-                retrySeconds = min(60, retrySeconds * 2)
-            } else {
-                retrySeconds = 2
-                retryAt = .now
-            }
-            epoch = nil
-            codecs = nil
-            segments = []
-            bytes = 0
+    private func run(_ id: String) async {
+        defer { if epoch == id { finished() } }
+        guard current(id) else { return }
+        await receive(id)
+    }
+
+    private func finished() {
+        if accessed.duration(to: .now) < .seconds(8) {
+            retryAt = .now.advanced(by: .seconds(retrySeconds))
+            retrySeconds = min(60, retrySeconds * 2)
+        } else {
+            retrySeconds = 2
+            retryAt = .now
         }
+        epoch = nil
+        codecs = nil
+        segments = []
+        bytes = 0
+    }
+
+    private func receive(_ id: String) async {
         do {
             let master = try await read("stream.m3u8?src=" + stream, limit: 16384)
             let lines = String(decoding: master, as: UTF8.self).split(whereSeparator: \.isNewline)
@@ -145,14 +164,16 @@ actor LiveVideo {
                   codec.count == 11, codec.dropFirst(5).allSatisfy(\.isHexDigit) else { return }
             let sid = url.dropFirst(prefix.count)
             guard (1...64).contains(sid.count), sid.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return }
+            guard current(id) else { return }
             codecs = String(codec)
             var assembler = TransportSegments()
             var last = ContinuousClock.now
             // One short drain every 250 ms regardless of the number or speed of clients.
             // go2rtc releases the producer automatically when these reads stop.
-            while accessed.duration(to: .now) < .seconds(8) {
+            while current(id), accessed.duration(to: .now) < .seconds(8) {
                 try await Task.sleep(for: .milliseconds(250))
                 let data = try await read("hls/segment.ts?id=" + sid, limit: 6 * 1024 * 1024)
+                guard current(id) else { return }
                 for part in try assembler.append(data) {
                     if segments.isEmpty { target = max(1, Int(part.seconds.rounded())) }
                     guard part.seconds.rounded() <= Double(target) else { throw Failure.malformed }

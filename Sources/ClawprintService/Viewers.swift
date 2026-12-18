@@ -13,6 +13,7 @@ public actor Viewers {
     struct Ticket: Encodable {
         let id: UUID
         let prompt: EditorAction.Prompt
+        let printer: String?
     }
     private struct Pending {
         let ticket: Ticket
@@ -21,19 +22,19 @@ public actor Viewers {
     }
     private var pending: [String:Pending] = [:]
 
-    /// One 45-second confirmation per editor. Neither a preview nor a replay
+    /// One 45-second confirmation per editor and printer grant. Neither a preview nor a replay
     /// can execute a command, even after a role change or server restart.
-    func preview(_ token: String, action: EditorAction, prompt: EditorAction.Prompt, at now: Date = .now) throws -> Ticket {
-        guard role(token,at:now) == .editor else { throw InventoryConflict("Editor access expired.") }
+    func preview(_ token: String, action: EditorAction, prompt: EditorAction.Prompt, permit: PrinterPermit? = nil, name: String? = nil, at now: Date = .now) throws -> Ticket {
+        guard role(token,at:now) == .editor, permit?.valid(write: true) != false else { throw InventoryConflict("Editor access expired.") }
         pending = pending.filter { (0..<45).contains(now.timeIntervalSince($0.value.created)) }
-        let ticket = Ticket(id:UUID(),prompt:prompt)
-        pending[Pairing.digest(token)] = Pending(ticket:ticket,action:action,created:now)
+        let ticket = Ticket(id: UUID(), prompt: prompt, printer: name)
+        pending[Pairing.digest(token) + (permit?.key ?? "")] = Pending(ticket:ticket,action:action,created:now)
         return ticket
     }
 
-    func take(_ token: String, id: UUID, at now: Date = .now) throws -> (EditorAction, EditorAction.Prompt) {
-        let key = Pairing.digest(token)
-        guard role(token,at:now) == .editor, let p = pending[key], p.ticket.id == id,
+    func take(_ token: String, id: UUID, permit: PrinterPermit? = nil, at now: Date = .now) throws -> (EditorAction, EditorAction.Prompt) {
+        let key = Pairing.digest(token) + (permit?.key ?? "")
+        guard role(token,at:now) == .editor, permit?.valid(write: true) != false, let p = pending[key], p.ticket.id == id,
               (0..<45).contains(now.timeIntervalSince(p.created)) else {
             throw InventoryConflict("Confirmation expired. Check the current status and try again.")
         }
@@ -57,7 +58,7 @@ public actor Viewers {
         instanceID = id
     }
 
-    private func validUntil(_ file: URL, at now: Date, limit: Int) -> Bool {
+    private nonisolated func validUntil(_ file: URL, at now: Date, limit: Int) -> Bool {
         guard let text = try? String(contentsOf: file, encoding: .utf8),
               let end = Int(text) else { return false }
         let remaining = Double(end) - now.timeIntervalSince1970
@@ -96,41 +97,54 @@ public actor Viewers {
     func signOut(_ token: String) throws {
         guard Pairing.valid(token) else { return }
         let digest = Pairing.digest(token)
-        pending[digest] = nil
+        pending = pending.filter { !$0.key.hasPrefix(digest) }
         for role in [Role.viewer,.editor] {
             let file = folder.appendingPathComponent(role.session + digest)
             if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
         }
     }
 
-    func allowsHomeAssistant(_ authorization: String) -> Bool {
-        guard authorization.hasPrefix("Bearer ha."), authorization.utf8.count <= 107 else { return false }
-        let parts = authorization.dropFirst(10).split(separator:".",omittingEmptySubsequences:false)
-        guard parts.count == 2 else { return false }
-        let name = String(parts[0]), secret = String(parts[1])
+    nonisolated func principal(_ token: String, role: Role) -> PrinterPrincipal {
+        let kind = role == .editor ? "editor" : "web"
+        let file = folder.appendingPathComponent(role.session + Pairing.digest(token))
+        return PrinterPrincipal(kind: kind, credential: token, canEdit: role == .editor) { [self] in
+            validUntil(file, at: .now, limit: Self.lifetime)
+        }
+    }
+
+    private func named(_ kind: String, _ name: String, _ secret: String) -> PrinterPrincipal? {
         guard (1...32).contains(name.utf8.count), name.first?.isLetter == true,
               name.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }),
-              Pairing.valid(secret),
-              let saved = try? String(contentsOf:folder.appendingPathComponent("ha-" + name),encoding:.utf8)
-        else { return false }
-        return constantTimeEqual(saved,Pairing.digest(secret))
+              Pairing.valid(secret) else { return nil }
+        let path = folder.appendingPathComponent(kind + "-" + name)
+        let digest = Pairing.digest(secret)
+        let principal = PrinterPrincipal(kind: kind, credential: secret, canEdit: false) {
+            guard let saved = try? String(contentsOf: path, encoding: .utf8) else { return false }
+            return constantTimeEqual(saved, digest)
+        }
+        return principal.valid() ? principal : nil
     }
 
-    func allowsVideo(_ authorization: String) -> Bool {
-        allowsCamera(authorization) || allowsHomeAssistant(authorization)
+    func allowsHomeAssistant(_ authorization: String) -> Bool { homeReader(authorization) != nil }
+
+    func homeReader(_ authorization: String) -> PrinterPrincipal? {
+        guard authorization.hasPrefix("Bearer ha."), authorization.utf8.count <= 107 else { return nil }
+        let parts = authorization.dropFirst(10).split(separator:".",omittingEmptySubsequences:false)
+        guard parts.count == 2 else { return nil }
+        return named("ha", String(parts[0]), String(parts[1]))
     }
 
-    func allowsCamera(_ authorization: String) -> Bool {
+    func videoReader(_ authorization: String) -> PrinterPrincipal? {
+        cameraReader(authorization) ?? homeReader(authorization)
+    }
+
+    func allowsVideo(_ authorization: String) -> Bool { videoReader(authorization) != nil }
+    func allowsCamera(_ authorization: String) -> Bool { cameraReader(authorization) != nil }
+
+    private func cameraReader(_ authorization: String) -> PrinterPrincipal? {
         guard authorization.utf8.count <= 160, authorization.prefix(6).lowercased() == "basic ",
               let raw = Data(base64Encoded: String(authorization.dropFirst(6))),
-              let pair = String(data: raw, encoding: .ascii), let divider = pair.firstIndex(of: ":") else { return false }
-        let name = String(pair[..<divider])
-        let password = String(pair[pair.index(after: divider)...])
-        guard (1...32).contains(name.utf8.count), name.first?.isLetter == true,
-              name.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }),
-              Pairing.valid(password),
-              let saved = try? String(contentsOf: folder.appendingPathComponent("camera-" + name), encoding: .utf8)
-        else { return false }
-        return constantTimeEqual(saved, Pairing.digest(password))
+              let pair = String(data: raw, encoding: .ascii), let divider = pair.firstIndex(of: ":") else { return nil }
+        return named("camera", String(pair[..<divider]), String(pair[pair.index(after: divider)...]))
     }
 }

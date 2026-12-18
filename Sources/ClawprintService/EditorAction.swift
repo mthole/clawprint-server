@@ -165,23 +165,28 @@ struct EditorAction: Decodable, Sendable {
 
 extension HTTPAPI {
     /// Acknowledgement of transmission is different from a device report.
-    func applyEditor(_ action: EditorAction, checked prompt: EditorAction.Prompt) async throws -> Bool {
+    func applyEditor(_ action: EditorAction, checked prompt: EditorAction.Prompt, authorization: PrinterAuthorization = .init()) async throws -> Bool {
+        var authorization = authorization
+        try authorization.requireCurrent()
+        if let expected = authorization.version, expected != action.version {
+            throw InventoryConflict("Printer status changed. Review the action again.")
+        }
         let plan = try await action.plan(self)
         guard prompt == plan.prompt else { throw InventoryConflict("The details changed. Check again.") }
         switch plan.effect {
         case .inventory(let change):
             guard let filament else { throw InventoryConflict("Inventory unavailable.") }
-            try await monitor.checkVersion(action.version,reserve:false)
-            try await filament.edit(change,plan.printer)
+            authorization.lease = try await monitor.checkVersion(action.version,reserve:false)
+            try await filament.edit(change,plan.printer,authorization:authorization)
             return false
         case .command(let command):
-            try await monitor.checkVersion(action.version,reserve:true)
+            authorization.lease = try await monitor.checkVersion(action.version,reserve:true)
             if case let .setMaterial(change) = command {
                 guard let filament else { throw InventoryConflict("Inventory unavailable.") }
-                try await filament.beginMaterial(change, revision:action.revision)
+                try await filament.beginMaterial(change, revision:action.revision,authorization:authorization)
             }
-            if case let .stopDrying(id) = command { try await filament?.manualStop(id) }
-            try await sendCommand(command)
+            if case let .stopDrying(id) = command { try await filament?.manualStop(id,authorization:authorization) }
+            try await transmit(command,authorization:authorization)
             return true
         }
     }

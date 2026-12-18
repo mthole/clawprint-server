@@ -51,7 +51,7 @@ extension FilamentBook {
         }
         guard let job = run, let split = job.split, split.bay == key, split.layer == layer,
               ui.deduct, p.isPrinting, p.skippedObjects != true, let session = local, !session.changed,
-              session.request == UsageRequest(p,start:job.start), session.matches(p),
+              session.request == UsageRequest(p,start:job.start,ticket:session.request?.ticket), session.matches(p),
               let roll = ui.rolls[key], roll.id != split.original,
               let index = ui.stored.firstIndex(where: { $0.id == split.original }),
               let tray = p.bays[key], roll.matches(tray), tray.tagged == false else {

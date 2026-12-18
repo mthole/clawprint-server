@@ -5,6 +5,7 @@ curve, a local mock printer and disposable volumes. No physical commands.
 """
 import hashlib
 import json
+from test_stack import pending_request
 import secrets
 import time
 
@@ -15,6 +16,7 @@ from test_accounting import BAY, until
 
 def check():
     env, compose = stack.ENV, stack.compose
+    current = env.get("CLAWPRINT_IMAGE_TAG", "0.7.0-dev")
     env.update(CLAWPRINT_IMAGE_TAG="0.4.0", CLAWPRINT_TEST_STORAGE="1", CLAWPRINT_USAGE="1", CLAWPRINT_RELAY="0")
     compose("run", "--rm", "--no-deps", "-T", "server", "init", data=secrets.token_hex(4).encode())
     compose("up", "-d", "--wait", "--wait-timeout", "90")
@@ -49,7 +51,7 @@ def check():
     cookie = browser.fetch("/watch/login",browser.origin,204,{"code":session})[1].getheader("Set-Cookie")
     reader = {"Cookie":cookie.split(";")[0]}
     report("RUNNING",1)
-    q = until(lambda:json.loads(compose("exec","-T","server","cat","/data/request.json")),
+    q = until(lambda:pending_request(),
               lambda r:r and r.get("task")=="87","initial receipt request")
     receipt = dict(jobHash=hashlib.sha256(title.encode()).hexdigest(), plate=1,
                    sliced=q["start"], layers=523, total=447.95, filaments={"1":447.95})
@@ -62,14 +64,17 @@ def check():
     new = edit("save",bay=BAY,name="Refill",grams=350,**details)["rolls"][BAY]["id"]
     assert first != new
     # Recreate the relay and its camera sidecar. Keep the printer running.
-    env.update(CLAWPRINT_IMAGE_TAG="0.6.0")
+    env.update(CLAWPRINT_IMAGE_TAG=current)
     compose("up","-d","--wait","--wait-timeout","90","--no-deps","server","camera")
     view = browser.wait(reader,lambda s:s.get("online"))
     assert view["printer"]["state"]=="RUNNING"
     assert view["access"]=="viewer" and "editor" not in view
     until(inventory,lambda f:f["trackingReady"],"upgraded inventory")
-    until(lambda:json.loads(compose("exec","-T","server","cat","/data/request.json")),
-          lambda r:r==q,"re-observed original job")
+    reobserved = until(pending_request, lambda r: r and r.get("ticket"),
+                       "re-observed original job bound to a printer")
+    ticket = reobserved.pop("ticket")
+    assert reobserved == q
+    assert all(ticket.get(k) for k in ("printer", "generation", "requestID"))
     assert inventory()["rolls"][BAY]["grams"] == 350 and "replacement" not in inventory()
     print("PASS • previous viewer, phone and uncharged replacement survive mid-print upgrade",flush=True)
 

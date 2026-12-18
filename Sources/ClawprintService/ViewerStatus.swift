@@ -5,6 +5,8 @@ import BambuKit
 /// No history, filenames, identifiers, access URLs or inventory of unloaded rolls.
 struct ViewerStatus: Encodable {
     let name: String
+    let printerID: String?
+    let target: String?
     let online: Bool
     let lastReport: Int?
     let camera: Bool
@@ -81,11 +83,13 @@ struct ViewerStatus: Encodable {
         let edit: Editable?
     }
 
-    init(_ api: HTTPAPI, role: Viewers.Role = .viewer) async {
+    init(_ api: HTTPAPI, role: Viewers.Role = .viewer, permit: PrinterPermit? = nil) async {
         access = role.rawValue
         name = api.name
         camera = api.camera != nil
         let report = await api.monitor.report
+        printerID = permit?.scope.id
+        target = permit?.edit == true ? permit?.target(version: report.version) : nil
         lastReport = report.last.map { Int($0.timeIntervalSince1970) }
         online = report.recent(at:.now,within:120)
         fresh = report.recent(at:.now,within:12)

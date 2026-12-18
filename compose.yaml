@@ -1,7 +1,7 @@
 name: clawprint
 services:
   server:
-    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.6.0}
+    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.7.0-dev}
     pull_policy: never
     init: true
     restart: unless-stopped
@@ -56,7 +56,20 @@ services:
       - |
         PRINTER_ACCESS_CODE="$$(cat /printer/code)"
         export PRINTER_ACCESS_CODE
-        exec /usr/local/bin/go2rtc -config /config/go2rtc.yaml
+        cp /config/go2rtc.yaml /tmp/clawprint.yaml
+        if [ -f /printer/sources ]; then
+          while read -r key host; do
+            case "$$key" in *[!a-f0-9-]*|'') exit 1;; esac
+            case "$$host" in *[!0-9.]*|'') exit 1;; esac
+            [ -r "/printer/$$key.code" ] || continue
+            tag=$$(echo "$$key" | tr -d '-')
+            value=$$(cat "/printer/$$key.code")
+            case "$$value" in *[!a-zA-Z0-9]*|'') continue;; esac
+            export "CP_$$tag=$$value"
+            printf '  cp_%s: "rtspx://bblp:$${CP_%s}@%s:322/streaming/live/1"\n' "$$tag" "$$tag" "$$host" >> /tmp/clawprint.yaml
+          done < /printer/sources
+        fi
+        exec /usr/local/bin/go2rtc -config /tmp/clawprint.yaml
     # Third-party camera errors can include source URLs. Keep them out of logs.
     logging: {driver: "none"}
 volumes:

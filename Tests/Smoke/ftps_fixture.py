@@ -4,6 +4,7 @@ Serves one in-memory synthetic archive. No path from a client is opened.
 """
 
 import asyncio
+import os
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -16,8 +17,9 @@ XML = b"""<config><plate><metadata key="index" value="1"/>
 
 async def start(context):
     model = BytesIO()
+    xml = XML.replace(b"35.0", b"49.0") if os.getenv("SIMULATE_SECOND") == "1" else XML
     with zipfile.ZipFile(model, "w") as z:
-        z.writestr("Metadata/slice_info.config", XML)
+        z.writestr("Metadata/slice_info.config", xml)
     content = model.getvalue()
 
     async def serve(reader, writer):

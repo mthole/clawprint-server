@@ -49,6 +49,7 @@ struct HomeStatus: Encodable {
 
     let schema = 1
     let instance: String
+    let printerID: String?
     let name: String
     let online: Bool
     let lastReport: Int?
@@ -61,14 +62,15 @@ struct HomeStatus: Encodable {
     let supply: SupplyCheck?
     let events: [Event]
 
-    init(_ api: HTTPAPI, instance: String) async throws {
+    init(_ api: HTTPAPI, instance: String, printerID: String? = nil) async throws {
+        self.printerID = printerID
         self.instance = instance
         name = api.name
         camera = api.camera != nil
         events = try await api.eventLog.recent().map(Event.init)
         let last = await api.monitor.lastReportAt
         lastReport = last.map { Int($0.timeIntervalSince1970) }
-        guard let last, (-5..<120).contains(Date.now.timeIntervalSince(last)),
+        guard await api.monitor.ready, let last, (-5..<120).contains(Date.now.timeIntervalSince(last)),
               let p = await api.monitor.snapshot else {
             online = false
             phase = nil

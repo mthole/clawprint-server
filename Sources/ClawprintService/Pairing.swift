@@ -46,6 +46,13 @@ public actor Pairing {
         }
     }
 
+    nonisolated func principal(_ token: String) -> PrinterPrincipal {
+        let credential = directory.appendingPathComponent("device-" + Self.digest(token))
+        return PrinterPrincipal(kind: "device", credential: token, canEdit: true) {
+            FileManager.default.fileExists(atPath: credential.path)
+        }
+    }
+
     func allows(_ token: String) -> Bool {
         guard Self.valid(token) else { return false }
         return FileManager.default.fileExists(atPath: directory.appendingPathComponent("device-" + Self.digest(token)).path)

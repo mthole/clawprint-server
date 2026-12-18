@@ -18,8 +18,11 @@ public actor PrinterConnection {
     private let logger: Logger
     private var client: MQTTClient?
     private var sequence = 0
+    private var validated = false
+    private let current: @Sendable () -> Bool
 
-    public init(config: Config, monitor: Monitor, logger: Logger) {
+    public init(config: Config, monitor: Monitor, logger: Logger, current: @escaping @Sendable () -> Bool = { true }) {
+        self.current = current
         self.config = config
         self.monitor = monitor
         self.logger = logger
@@ -29,8 +32,9 @@ public actor PrinterConnection {
     var reportTopic: String { "device/\(config.printerSerial)/report" }
 
     public func run() async {
+        await monitor.disconnected()
         var backoff: Double = 1
-        while !Task.isCancelled {
+        while !Task.isCancelled && current() {
             let started = ContinuousClock.now
             do {
                 try await session()
@@ -39,6 +43,7 @@ public actor PrinterConnection {
             } catch {
                 logger.warning("Printer disconnected. Check LAN access, IP and code if this persists.")
             }
+            await monitor.disconnected()
             // A connection that lasted a while resets the backoff.
             if ContinuousClock.now - started > .seconds(60) { backoff = 1 }
             try? await Task.sleep(for: .seconds(backoff))
@@ -47,11 +52,14 @@ public actor PrinterConnection {
     }
 
     /// Sends a command to the printer. Throws if not connected or the command is invalid.
-    public func send(_ command: PrinterCommand) async throws {
+    public func send(_ command: PrinterCommand, authorized: @Sendable () -> Bool = { true }) async throws {
+        if case .pushAll = command {} else { guard validated else { throw NotConnected() } }
         guard let client, client.isActive() else { throw NotConnected() }
         sequence += 1
         let payload = try command.payload(sequenceID: String(sequence))
         let data = try JSONEncoder().encode(payload)
+        // No actor hop between the final grant/command check and MQTT.
+        guard current(), authorized() else { throw NotConnected() }
         try await client.publish(to: requestTopic, payload: ByteBuffer(bytes: data), qos: .atMostOnce)
     }
 
@@ -59,6 +67,33 @@ public actor PrinterConnection {
     struct ConnectionClosed: Error {}
     struct SubscriptionRefused: Error {}
     struct PrinterSilent: Error {}
+    struct WrongPrinter: Error {}
+
+    /// A broker can deliver unrelated messages. Require the configured serial's
+    /// exact topic. Reject a conflicting identity before merging ANY fields.
+    static func accepts(topic: String, payload: Data, serial: String) -> Bool {
+        guard topic == "device/\(serial)/report" else { return false }
+        guard let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return false }
+        for section in [json, json["print"] as? [String: Any] ?? [:]] {
+            for field in ["sn", "printer_serial"] {
+                if let given = section[field] as? String, !given.isEmpty, given.uppercased() != serial.uppercased() {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private func process(topic: String, payload: Data, client: MQTTClient) async throws {
+        guard current(), self.client === client,
+              Self.accepts(topic: topic, payload: payload, serial: config.printerSerial) else {
+            validated = false
+            monitor.videoSession.disconnect()
+            throw WrongPrinter()
+        }
+        await monitor.receive(payload, at: Date())
+        if await monitor.ready, self.client === client { validated = true }
+    }
 
     /// The publish listener isn't Sendable; it is only ever iterated by one task.
     private struct ListenerBox: @unchecked Sendable { let listener: MQTTPublishListener }
@@ -87,12 +122,15 @@ public actor PrinterConnection {
             )
         )
         defer {
+            validated = false
+            monitor.videoSession.disconnect()
             self.client = nil
             try? client.syncShutdownGracefully()
         }
         let box = ListenerBox(listener: client.createPublishListener())
         try await client.connect(cleanSession: true)
         self.client = client
+        await monitor.disconnected()
         let suback = try await client.subscribe(to: [MQTTSubscribeInfo(topicFilter: reportTopic, qos: .atMostOnce)])
         guard suback.returnCodes.allSatisfy({ $0 != .failure }) else { throw SubscriptionRefused() }
         logger.info("Connected to the printer.")
@@ -107,8 +145,7 @@ public actor PrinterConnection {
                 var reported = false
                 for await result in box.listener {
                     let message = try result.get()
-                    let arrived = Date()
-                    await monitor.receive(Data(message.payload.readableBytesView), at: arrived)
+                    try await self.process(topic: message.topicName, payload: Data(message.payload.readableBytesView), client: client)
                     if !reported, let s = await monitor.snapshot {
                         reported = true
                         let layer = s.layer.map { l in "layer \(l)/\(s.totalLayers ?? 0)" } ?? "no layer"

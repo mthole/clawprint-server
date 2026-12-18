@@ -3,6 +3,12 @@ import Foundation
 
 /// Join an optional, job-specific print file estimate to the live tray assignments.
 /// A changed, incomplete or ambiguous mapping cannot produce a debit.
+struct UsageTicket: Codable, Equatable, Sendable {
+    let printer: String
+    let generation: String
+    var requestID = UUID().uuidString.lowercased()
+}
+
 struct UsageRequest: Codable, Equatable, Sendable {
     let start: Int
     let task: String
@@ -10,8 +16,10 @@ struct UsageRequest: Codable, Equatable, Sendable {
     let plate: Int
     let slots: [String?]
     var layers: Int?
+    var ticket: UsageTicket?
 
-    init?(_ p: PrinterSnapshot, start: Int) {
+    init?(_ p: PrinterSnapshot, start: Int, ticket: UsageTicket? = nil) {
+        self.ticket = ticket
         guard start > 0, let task = p.taskID, let job = p.jobName, !job.isEmpty,
               let plate = p.plateIndex, let slots = p.filamentSlots, !slots.isEmpty else { return nil }
         self.start = start
@@ -24,7 +32,7 @@ struct UsageRequest: Codable, Equatable, Sendable {
 }
 
 struct UsageResult: Codable, Sendable {
-    let request: UsageRequest
+    var request: UsageRequest
     let grams: [String:Double]
     let total: Double
     let at: Int
@@ -57,17 +65,18 @@ struct LocalRun: Codable, Equatable, Sendable {
 
 extension FilamentBook {
     mutating func standalone(_ p: PrinterSnapshot, now: Int, controls: Bool,
-                             usage: Bool, result: UsageResult?) -> FilamentSource {
+                             usage: Bool, result: UsageResult?, owner: PrinterRecord? = nil) -> FilamentSource {
         let active = p.isPrinting || p.gcodeState == .finish
         if !active || p.jobName == nil {
             local = nil
         } else if local?.matches(p) != true || (p.isPrinting && local?.finished == true) {
             local = LocalRun(start: now, job: p.jobName ?? "", task: p.taskID,
-                             request: usage && p.isPrinting ? UsageRequest(p,start:now) : nil)
+                             request: nil)
         }
         if var current = local {
             if p.isPrinting && usage {
-                let request = UsageRequest(p,start:current.start)
+                let ticket = current.request?.ticket ?? owner.map { UsageTicket(printer: $0.id, generation: $0.generation) }
+                let request = UsageRequest(p, start: current.start, ticket: ticket)
                 if current.request == nil { current.request = request }
                 if var first = current.request, first != request {
                     if first.layers == nil { first.layers = request?.layers }
@@ -91,7 +100,9 @@ extension FilamentBook {
         }
         var allowed: UsageResult?
         if usage, let current = local, let q = current.request, !current.changed,
-           q == UsageRequest(p, start: current.start), let result, result.matches(q, now: now) {
+           q == UsageRequest(p, start: current.start, ticket: q.ticket),
+           owner == nil || (q.ticket?.printer == owner?.id && q.ticket?.generation == owner?.generation),
+           let result, result.matches(q, now: now) {
             allowed = result
         }
         return FilamentSource(at:now, start:local?.start ?? 0, job:p.jobName ?? "",

@@ -1,0 +1,10 @@
+api:
+  listen: ""
+rtsp:
+  listen: "127.0.0.1:8554"
+  username: bblp
+  password: "${TEST_CODE}"
+webrtc:
+  listen: ""
+streams:
+  streaming/live/1: "exec:ffmpeg -hide_banner -loglevel error -re -f lavfi -i color=c=blue:size=352x288:rate=12 -an -c:v libx264 -threads 1 -tune zerolatency -preset ultrafast -g 12 -pix_fmt yuv420p -f rtsp -rtsp_transport tcp {output}"

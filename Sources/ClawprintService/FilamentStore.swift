@@ -123,6 +123,21 @@ public actor FilamentStore {
     private let controls: Bool
     private let usage: Bool
     private var lastRequest: UsageRequest?
+    private var owner: PrinterRecord?
+
+    /// A retired worker or a different printer can have the same task, plate,
+    /// mapping and start second. Bind the receipt to this runtime as well.
+    func bind(to record: PrinterRecord) throws {
+        if let request = book.local?.request {
+            if let ticket = request.ticket, ticket.printer != record.id { throw Installation.Failure.identity }
+            if request.ticket?.generation != record.generation {
+                var updated = book
+                updated.local?.request?.ticket = UsageTicket(printer: record.id, generation: record.generation)
+                try commit(updated)
+            }
+        }
+        owner = record
+    }
 
     func collected(_ p: PrinterSnapshot) -> Bool {
         latest?.collected(p, at: Int(Date.now.timeIntervalSince1970)) == true
@@ -203,7 +218,8 @@ public actor FilamentStore {
         book = next
     }
 
-    func beginMaterial(_ change: MaterialChange, revision: Int? = nil) throws {
+    func beginMaterial(_ change: MaterialChange, revision: Int? = nil, authorization: PrinterAuthorization = .init()) throws {
+        try authorization.requireCurrent()
         if let revision, revision != book.ui.revision { throw InventoryConflict("Reopen the spool. Its details changed.") }
         let now = Int(Date.now.timeIntervalSince1970)
         guard (book.pendingMaterial?.expires ?? 0) < now else { throw InventoryConflict("Waiting for a previous printer update.") }
@@ -212,7 +228,8 @@ public actor FilamentStore {
         try commit(next)
     }
 
-    func edit(_ e: Filament.Edit, _ p: PrinterSnapshot) throws {
+    func edit(_ e: Filament.Edit, _ p: PrinterSnapshot, authorization: PrinterAuthorization = .init()) throws {
+        try authorization.requireCurrent()
         if book.pendingMaterial?.change.key == e.bay, e.bay != nil {
             throw InventoryConflict("Wait for the printer to confirm its new settings.")
         }
@@ -222,7 +239,8 @@ public actor FilamentStore {
         try commit(next)
     }
 
-    func manualStop(_ id: Int) throws {
+    func manualStop(_ id: Int, authorization: PrinterAuthorization = .init()) throws {
+        try authorization.requireCurrent()
         var next = book
         next.now = Int(Date.now.timeIntervalSince1970)
         next.manualStop(id)
@@ -236,7 +254,7 @@ public actor FilamentStore {
         if standalone {
             let dir = file.deletingLastPathComponent()
             let result = usage ? try? JSONDecoder().decode(UsageResult.self,from:Data(contentsOf:dir.appendingPathComponent("usage.json"))) : nil
-            source = next.standalone(p,now:now,controls:controls,usage:usage,result:result)
+            source = next.standalone(p,now:now,controls:controls,usage:usage,result:result,owner:owner)
             let query = next.local.flatMap { $0.changed || $0.finished ? nil : $0.request }
             if usage && query != lastRequest {
                 try JSONEncoder().encode(query).write(to:dir.appendingPathComponent("request.json"),options:.atomic)

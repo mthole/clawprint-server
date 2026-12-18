@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from test_stack import ENV, authorize, code, compose, operator, request, state
+from test_stack import pending_request, ENV, authorize, code, compose, operator, request, state
 
 BAY = "128:0"
 
@@ -90,7 +90,7 @@ def check():
     # MQTT status updates immediately. Accounting intentionally processes a
     # sample every three seconds and may not have published the new request yet.
     def pending():
-        return json.loads(compose("exec", "-T", "server", "cat", "/data/request.json"))
+        return pending_request()
 
     q = until(pending, lambda r: r and r.get("task") == "41", "accounting sample")
     assert q["job"] == "Internal sample" and q["layers"] == 154 and q["slots"] == [BAY], q

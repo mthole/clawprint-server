@@ -6,6 +6,7 @@ from test_stack import ENV, authorize, code, compose, request, state
 
 
 def check_upgrade(previous):
+    current_image = ENV.get("CLAWPRINT_IMAGE_TAG", "0.7.0-dev")
     ENV.update(CLAWPRINT_IMAGE_TAG=previous, CLAWPRINT_RELAY="1")
     compose("run", "--rm", "--no-deps", "-T", "server", "init", data=secrets.token_hex(4).encode())
     compose("up", "-d", "--wait", "--wait-timeout", "90")
@@ -13,17 +14,17 @@ def check_upgrade(previous):
     token = authorize(pin, invitation)
     before = state(pin, token)
     assert ("notificationRelay" in before["serverFeatures"]) == (previous == "0.2.0")
-    assert ("notificationRelay:clawprint-push.crashprone.com" in before["serverFeatures"]) == (previous in ("0.2.1", "0.3.0", "0.3.1", "0.4.0", "0.5.0"))
+    assert ("notificationRelay:clawprint-push.crashprone.com" in before["serverFeatures"]) == (previous in ("0.2.1", "0.3.0", "0.3.1", "0.4.0", "0.5.0", "0.6.0"))
     path = before["cameraPath"]
     # This is the same down (no -v) and start performed in the upgrade guide.
     compose("down", "--timeout", "5")
-    ENV.update(CLAWPRINT_IMAGE_TAG="0.6.0", CLAWPRINT_RELAY="1")
+    ENV.update(CLAWPRINT_IMAGE_TAG=current_image, CLAWPRINT_RELAY="1")
     compose("up", "-d", "--wait", "--wait-timeout", "90")
     current = state(pin, token)
     assert "notificationRelay" not in current["serverFeatures"]
     assert "notificationRelay:clawprint-push.crashprone.com" in current["serverFeatures"] and "push" not in current["serverFeatures"]
     assert current["cameraPath"] == path
-    assert not before.get("supportsAlertOptions")
+    assert bool(before.get("supportsAlertOptions")) == (previous == "0.6.0")
     assert current["supportsAlertOptions"]
     assert json.loads(request(pin, "/v1/notification-options", 200, token, {})) == {"muted": []}
     config = json.loads(request(pin, "/v1/relay", 200, token))
@@ -43,7 +44,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("This test requires assertions")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from-version", choices=["0.1.0", "0.2.0", "0.2.1", "0.3.0", "0.3.1", "0.4.0", "0.5.0"], default="0.1.0")
+    parser.add_argument("--from-version", choices=["0.1.0", "0.2.0", "0.2.1", "0.3.0", "0.3.1", "0.4.0", "0.5.0", "0.6.0"], default="0.1.0")
     args = parser.parse_args()
     try:
         check_upgrade(args.from_version)

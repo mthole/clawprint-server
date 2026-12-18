@@ -118,7 +118,7 @@ def target(ftp, request):
     return candidates[0]
 
 
-def fetch(request):
+def fetch(request, target_host=None, code_file=None):
     # Like the printer's MQTT endpoint, this uses a printer-issued certificate.
     # Use only on a trusted LAN. The camera and FTPS never leave that network.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -126,7 +126,7 @@ def fetch(request):
     context.verify_mode = ssl.CERT_NONE
     ftp = PrinterFTP(context=context, timeout=10)
     try:
-        ftp.open_printer(os.environ["PRINTER_HOST"], credential())
+        ftp.open_printer(target_host or os.environ["PRINTER_HOST"], Path(code_file).read_text().strip() if code_file else credential())
         path, size, stamp = target(ftp, request)
         buffer = io.BytesIO()
         deadline = time.monotonic() + 90
@@ -199,12 +199,25 @@ def import_slice(root, stream):
     print(f"Verified this print's {result['total']:g} g across {len(result['grams'])} bay(s).")
 
 
+def active(root, request):
+    ticket = request.get("ticket")
+    if root.parent.name != "printers":
+        return ticket is None
+    if not ticket or ticket.get("printer") != root.name or not ticket.get("requestID"):
+        return False
+    from printers import load
+    catalog = load()
+    return any(p["id"] == root.name and p["enabled"] and not p["removed"]
+               and (p["id"] == catalog["legacyPrinterID"] or p["usage"])
+               and p["generation"] == ticket["generation"] for p in catalog["printers"])
+
+
 def publish(root, result):
     # FTPS and a local slice may arrive together. Never replace a conflicting
     # estimate or use the same receipt after a printer/job change.
     with (root / ".usage.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if result["request"] != json.loads((root / "request.json").read_text()):
+        if not active(root, result["request"]) or result["request"] != json.loads((root / "request.json").read_text()):
             return False
         output = root / "usage.json"
         if output.is_file():
@@ -227,34 +240,58 @@ def process(root, request):
     publish(root, fetch(request))
 
 
+def fetch_bound(root, request, host, code_file):
+    try:
+        if active(root, request):
+            publish(root, fetch(request, host, code_file))
+    except (Exception, SystemExit):
+        # Never expose exception strings. They may contain paths or printer replies.
+        print("No verified print weight yet. No estimated usage was recorded.", flush=True)
+
+
 def run():
-    root = Path(os.environ["CLAWPRINT_DATA"])
-    last, tries, next_try = None, 0, 0
-    while True:
-        time.sleep(5)
-        try:
-            request = json.loads((root / "request.json").read_text())
-            if not request:
+    from concurrent.futures import ThreadPoolExecutor
+    from printers import load, KEYS
+    data = Path(os.environ["CLAWPRINT_DATA"])
+    since = int(os.environ["CLAWPRINT_USAGE_AFTER"])
+    attempts, running = {}, {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        while True:
+            time.sleep(5)
+            try:
+                catalog = load()
+            except (Exception, SystemExit):
                 continue
-            if request != last:
-                last, tries, next_try = request, 0, 0
-                if (root / "usage.json").is_file():
-                    try:
-                        if request == json.loads((root / "usage.json").read_text())["request"]:
-                            tries = 3
-                    except (OSError, ValueError, KeyError):
-                        pass
-            if tries >= 3 or time.monotonic() < next_try:
-                continue
-            tries += 1
-            next_try = time.monotonic() + 60
-            process(root, request)
-            tries = 3
-        except FileNotFoundError:
-            continue
-        except Exception:
-            # Never expose exception strings. They may contain paths or printer replies.
-            print("No verified print weight yet. No estimated usage was recorded.", flush=True)
+            for record in catalog["printers"]:
+                key = record["id"]
+                legacy = key == catalog["legacyPrinterID"]
+                if record["removed"] or not record["enabled"] or not (legacy or record["usage"]):
+                    continue
+                if key in running and not running[key].done():
+                    continue
+                root = data / "printers" / key
+                try:
+                    pending = root / "request.json"
+                    if pending.stat().st_mtime_ns < since:
+                        continue
+                    request = json.loads(pending.read_text())
+                    if not request or not active(root, request):
+                        continue
+                    last, tries, next_try = attempts.get(key, (None, 0, 0))
+                    if request != last:
+                        tries, next_try = 0, 0
+                    if tries >= 3 or time.monotonic() < next_try:
+                        continue
+                    if (root / "usage.json").is_file():
+                        current = json.loads((root / "usage.json").read_text())
+                        if current["request"] == request:
+                            continue
+                    attempts[key] = (request, tries + 1, time.monotonic() + 60)
+                    host = os.environ["PRINTER_HOST"] if legacy else record["host"]
+                    code = None if legacy else KEYS / (key + ".code")
+                    running[key] = pool.submit(fetch_bound, root, request, host, code)
+                except (Exception, SystemExit):
+                    continue
 
 
 if __name__ == "__main__":

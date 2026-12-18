@@ -8,7 +8,7 @@ import struct
 import subprocess
 import tempfile
 
-SERIAL = "EXAMPLEH2C00001"
+SERIAL = os.environ.get("SIMULATE_SERIAL", "EXAMPLEH2C00001")
 TOPIC = f"device/{SERIAL}/report".encode()
 
 
@@ -31,6 +31,10 @@ def report():
                 spool(2, "PLA", "DE5362FF", 92), spool(3, "PLA", "786047FF", -1)]},
             {"id": 128, "humidity_raw": 12, "temp": 29, "tray": [
                 spool(0, "PETG", "DEE2E5FF", -1)]}]}}}
+    if os.getenv("SIMULATE_SECOND") == "1":
+        message["print"]["ams"]["ams"][0]["tray"][0]["tray_color"] = "4050D0FF"
+        message["print"]["ams"]["ams"][0]["humidity_raw"] = 39
+        message["print"]["ams"]["ams"][1]["tray"][0]["tray_color"] = "2211A0FF"
     if os.getenv("SIMULATE_STORAGE") == "1":
         path = Path("/tmp/report-override.json")
         message["print"].update(json.loads(path.read_bytes()) if path.exists()

@@ -11,6 +11,8 @@ import NIOCore
 /// `/camera/<camera key>/...`, a key derived from the token, because AVPlayer can't send
 /// headers and the HLS playlist's relative links keep the key in the path.
 public struct HTTPAPI: Sendable {
+    var scope: PrinterScope?
+    var guardedSend: (@Sendable (PrinterCommand, @escaping @Sendable () -> Bool) async throws -> Void)?
     public var apiToken: String
     public var pairing: Pairing?
     public var viewers: Viewers?
@@ -58,6 +60,15 @@ public struct HTTPAPI: Sendable {
         let state = printer?.gcodeState
         switch command {
         case .setMaterial(let change): return change.refusal(printer)
+        case let .startDrying(id, temperature, hours, _):
+            guard let unit = printer?.ams.first(where: { $0.id == id }), unit.drying == nil,
+                  unit.kind.dryingTemperatures.contains(temperature), (1...24).contains(hours),
+                  unit.trays.contains(where: { $0.occupied == true }) else {
+                return "Check the loaded spools, temperature and drying time."
+            }
+            return nil
+        case let .stopDrying(id):
+            return printer?.ams.first(where: { $0.id == id })?.drying == nil ? "This unit is not drying." : nil
         case .pause where ![.running, .prepare].contains(state): return "The printer isn't printing."
         case .resume where state != .pause: return "The print isn't paused."
         case .stop where printer?.isPrinting != true: return "There's no print to stop."
@@ -70,11 +81,11 @@ public struct HTTPAPI: Sendable {
         SHA256.hash(data: Data("clawprint-camera:\(apiToken)".utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    public func router() -> Router<BasicRequestContext> {
+    public func router(companions: [HTTPAPI] = []) -> Router<BasicRequestContext> {
         let router = Router(context: BasicRequestContext.self)
         let api = self
 
-        if let viewers { addViewerRoutes(router, viewers: viewers) }
+        if let viewers { addViewerRoutes(router, viewers: viewers, printers: [api] + companions) }
         router.get("/health") { _, _ in "ok" }
 
         if let pairing {
@@ -142,124 +153,18 @@ public struct HTTPAPI: Sendable {
             }
         }
 
-        v1.get("state") { request, _ in
-            let token = String((request.headers[.authorization] ?? "").dropFirst(7))
-            let key = Pairing.digest("clawprint-camera:" + token).prefix(32)
-            let report = await api.monitor.report
-            var status = ClawprintAPI.Status(
-                printer: report.printer,
-                online: report.recent(at:.now,within:120),
-                lastReportAt: report.last,
-                cameraPath: "/camera/\(key)/stream.m3u8",
-                framePath: "/camera/\(key)/frame.jpeg"
-            )
-            status.printerName = api.name
-            status.printerAlerts = report.alerts
-            status.supportsAlertOptions = api.pairing == nil ? api.pushesEnabled : api.relay != nil
-            status.firstLayerChecked = report.firstLayerChecked
-            status.printer?.cameraURL = nil
-            status.printer?.jobFile = nil
-            var features = ["inventory"]
-            if api.camera != nil { features.append("camera") }
-            if api.commandsEnabled { features.append("controls") }
-            if api.pushesEnabled { features.append("push") }
-            if api.usageEnabled { features.append("usage") }
-            if api.relay != nil && api.pairing != nil { features.append(HostedRelay.feature) }
-            // Existing reverse-proxy deployments have their own rack labels and
-            // support the entire legacy feature set. Preserve that client contract.
-            let legacy = api.pairing == nil && api.commandsEnabled && api.pushesEnabled && api.usageEnabled
-            status.serverFeatures = legacy ? nil : features
-            if status.online, let printer = status.printer,
-               let value = request.headers.first(where: { $0.name.canonicalName == "x-clawprint-apns" })?.value,
-               let environment = APNsEnvironment(rawValue: value) {
-                if let relay = api.relay {
-                    status.activityChannel = await relay.channel(token, for: printer)
-                } else {
-                    status.activityChannel = await api.store.state.channel(for: printer, environment: environment)
-                }
+        if let scope {
+            addDirectory(router, printers: [api] + companions)
+            if scope.record.active {
+                // RouterGroup shares its middleware stack. Keep installation routes
+                // such as unpair independent of device and printer revocation.
+                let original = router.group("v1")
+                    .add(middleware: BearerAuth(token: apiToken, pairing: pairing))
+                    .add(middleware: PrinterAuth(scope: scope, pairing: pairing))
+                addPrinterRoutes(original, scoped: false)
             }
-            status.filament = await api.filament?.view
-            if let snapshot = status.printer, snapshot.gcodeState == .finish {
-                status.pickedUp = await api.filament?.collected(snapshot)
-            }
-            return try json(status)
-        }
-
-        v1.post("alerts") { request, _ in
-            guard let change = try? ClawprintAPI.decoder.decode(ClawprintAPI.AlertChange.self, from: try await body(request)) else {
-                return try json(ClawprintAPI.Problem(error:"Invalid alert."),status:.badRequest)
-            }
-            do {
-                try await api.monitor.setAlert(change)
-                return Response(status:.noContent)
-            } catch let error as InventoryConflict {
-                return try json(ClawprintAPI.Problem(error:error.description),status:.conflict)
-            }
-        }
-
-        v1.post("filament") { request, _ in
-            guard let store = api.filament else { return Response(status: .notFound) }
-            guard let change = try? ClawprintAPI.decoder.decode(Filament.Edit.self, from: try await body(request)) else {
-                return try json(ClawprintAPI.Problem(error:"Invalid settings."), status:.badRequest)
-            }
-            guard let p = await api.monitor.snapshot, let last = await api.monitor.lastReportAt,
-                  Date.now.timeIntervalSince(last) < 30 else {
-                return try json(ClawprintAPI.Problem(error:"Waiting for a fresh printer report."), status:.conflict)
-            }
-            do {
-                if !api.commandsEnabled && (change.action == .queueProfile || change.action == .resume ||
-                    (change.action == .drying && change.enabled == true)) {
-                    throw InventoryConflict("Printer controls are disabled on this server.")
-                }
-                if !api.usageEnabled && change.action == .deduct && change.enabled == true {
-                    throw InventoryConflict("Print file accounting is disabled on this server.")
-                }
-                try await store.edit(change, p)
-                return try json(await store.view)
-            } catch let error as InventoryConflict {
-                return try json(ClawprintAPI.Problem(error:error.description), status:.conflict)
-            } catch {
-                return try json(ClawprintAPI.Problem(error:"Could not save filament settings."), status:.internalServerError)
-            }
-        }
-
-        v1.post("commands") { request, context in
-            guard api.commandsEnabled else {
-                return try json(ClawprintAPI.Problem(error: "Printer controls are disabled on this server."),status: .forbidden)
-            }
-            if api.pairing != nil {
-                guard let last = await api.monitor.lastReportAt, Date.now.timeIntervalSince(last) < 12 else {
-                    return try json(ClawprintAPI.Problem(error: "Wait for fresh printer status."),status: .conflict)
-                }
-            }
-            let command: PrinterCommand
-            do {
-                command = try ClawprintAPI.decoder.decode(PrinterCommand.self, from: try await body(request))
-            } catch {
-                return try json(ClawprintAPI.Problem(error: "Not a command: \(error)"), status: .badRequest)
-            }
-            if let reason = Self.refusal(for: command, printer: await api.monitor.snapshot,
-                                         alertTask: request.headers.first { $0.name.canonicalName == Self.taskHeader }?.value) {
-                return try json(ClawprintAPI.Problem(error: reason), status: .conflict)
-            }
-            do {
-                _ = try command.payload(sequenceID: "0") // validate before sending
-                if case let .setMaterial(change) = command {
-                    guard let store = api.filament, let stamp = await api.monitor.lastReportAt,
-                          Date.now.timeIntervalSince(stamp) < 10, change.refusal(await api.monitor.snapshot) == nil else {
-                        return try json(ClawprintAPI.Problem(error:"Wait for a current idle printer report."), status:.conflict)
-                    }
-                    do { try await store.beginMaterial(change) }
-                    catch { return try json(ClawprintAPI.Problem(error:"Cannot start this change. Check again in 30 seconds."), status:.conflict) }
-                }
-                if case let .stopDrying(id) = command { try await api.filament?.manualStop(id) }
-                try await api.sendCommand(command)
-                return try json(["sent": true], status: .accepted)
-            } catch let error as PrinterCommand.ValidationError {
-                return try json(ClawprintAPI.Problem(error: error.description), status: .badRequest)
-            } catch {
-                return try json(ClawprintAPI.Problem(error: "The printer isn't connected."), status: .serviceUnavailable)
-            }
+        } else {
+            addPrinterRoutes(v1, scoped: false)
         }
 
         if let pairing {
@@ -289,7 +194,164 @@ public struct HTTPAPI: Sendable {
             return Response(status: .noContent)
         }
 
-        v1.get("events") { request, _ in
+        // Camera: /camera/<key>/stream.m3u8, its HLS segments, and frame.jpeg, from go2rtc.
+        router.get("camera/:key/**") { request, context in
+            guard api.scope?.active != false, api.camera != nil else { return Response(status: .notFound) }
+            let requested = try context.parameters.require("key")
+            if let pairing = api.pairing {
+                guard await pairing.allowsCamera(requested) else { return Response(status: .unauthorized) }
+            } else if !constantTimeEqual(requested, api.cameraKey) { return Response(status: .unauthorized) }
+            let rest = context.parameters.getCatchAll().joined(separator: "/")
+            return try await api.video(rest, query: request.uri.query)
+        }
+
+        return router
+    }
+
+    func addPrinterRoutes(_ group: RouterGroup<BasicRequestContext>, scoped: Bool) {
+        let api = self
+        group.get("state") { request, _ in
+            let token = String((request.headers[.authorization] ?? "").dropFirst(7))
+            let key = Pairing.digest("clawprint-camera:" + token).prefix(32)
+            let report = await api.monitor.report
+            let permit = scoped ? api.scope?.permit(api.phone(request)) : nil
+            if scoped && permit == nil { return Response(status: .notFound) }
+            let editable = permit?.edit != false
+            let base = permit.map { "/" + $0.scope.prefix + "/camera" } ?? "/camera/\(key)"
+            var status = ClawprintAPI.Status(
+                printer: report.printer,
+                online: report.recent(at:.now,within:120),
+                lastReportAt: report.last,
+                cameraPath: "\(base)/stream.m3u8",
+                framePath: "\(base)/frame.jpeg"
+            )
+            status.printerName = api.name
+            status.printerAlerts = report.alerts
+            status.supportsAlertOptions = api.pairing == nil ? api.pushesEnabled : api.relay != nil
+            status.firstLayerChecked = report.firstLayerChecked
+            status.printer?.cameraURL = nil
+            status.printer?.jobFile = nil
+            var features = editable ? ["inventory"] : ["readOnly"]
+            if api.camera != nil { features.append("camera") }
+            if api.commandsEnabled && editable && (!scoped || report.recent(at: .now, within: 12)) { features.append("controls") }
+            if api.pushesEnabled { features.append("push") }
+            if api.usageEnabled && editable { features.append("usage") }
+            if api.relay != nil && api.pairing != nil { features.append(HostedRelay.feature) }
+            // Existing reverse-proxy deployments have their own rack labels and
+            // support the entire legacy feature set. Preserve that client contract.
+            let legacy = !scoped && api.pairing == nil && api.commandsEnabled && api.pushesEnabled && api.usageEnabled
+            status.serverFeatures = legacy ? nil : features
+            if status.online, let printer = status.printer,
+               let value = request.headers.first(where: { $0.name.canonicalName == "x-clawprint-apns" })?.value,
+               let environment = APNsEnvironment(rawValue: value) {
+                if let relay = api.relay {
+                    status.activityChannel = await relay.channel(token, for: printer)
+                } else {
+                    status.activityChannel = await api.store.state.channel(for: printer, environment: environment)
+                }
+            }
+            status.filament = await api.filament?.view
+            if let snapshot = status.printer, snapshot.gcodeState == .finish {
+                status.pickedUp = await api.filament?.collected(snapshot)
+            }
+            if let permit {
+                return try json(ScopedState(id: permit.scope.id, legacy: permit.scope.legacy, writable: permit.edit,
+                    target: permit.target(version: report.version), status: status))
+            }
+            return try json(status)
+        }
+
+        group.post("alerts") { request, _ in
+            let access = try await api.authorization(request, scoped: scoped)
+            guard let change = try? ClawprintAPI.decoder.decode(ClawprintAPI.AlertChange.self, from: try await body(request)) else {
+                return try json(ClawprintAPI.Problem(error:"Invalid alert."),status:.badRequest)
+            }
+            do {
+                try access.requireCurrent()
+                try await api.monitor.setAlert(change, authorization: access)
+                return Response(status:.noContent)
+            } catch let error as InventoryConflict {
+                return try json(ClawprintAPI.Problem(error:error.description),status:.conflict)
+            }
+        }
+
+        group.post("filament") { request, _ in
+            var access = try await api.authorization(request, scoped: scoped)
+            guard let store = api.filament else { return Response(status: .notFound) }
+            guard let change = try? ClawprintAPI.decoder.decode(Filament.Edit.self, from: try await body(request)) else {
+                return try json(ClawprintAPI.Problem(error:"Invalid settings."), status:.badRequest)
+            }
+            guard let p = await api.monitor.snapshot, let last = await api.monitor.lastReportAt,
+                  Date.now.timeIntervalSince(last) < 30 else {
+                return try json(ClawprintAPI.Problem(error:"Waiting for a fresh printer report."), status:.conflict)
+            }
+            do {
+                if !api.commandsEnabled && (change.action == .queueProfile || change.action == .resume ||
+                    (change.action == .drying && change.enabled == true)) {
+                    throw InventoryConflict("Printer controls are disabled on this server.")
+                }
+                if !api.usageEnabled && change.action == .deduct && change.enabled == true {
+                    throw InventoryConflict("Print file accounting is disabled on this server.")
+                }
+                if let expected = access.version { access.lease = try await api.monitor.checkVersion(expected, reserve: false) }
+                try await store.edit(change, p, authorization: access)
+                return try json(await store.view)
+            } catch let error as InventoryConflict {
+                return try json(ClawprintAPI.Problem(error:error.description), status:.conflict)
+            } catch {
+                return try json(ClawprintAPI.Problem(error:"Could not save filament settings."), status:.internalServerError)
+            }
+        }
+
+        group.post("commands") { request, _ in
+            var access = try await api.authorization(request, scoped: scoped)
+            guard api.commandsEnabled else {
+                return try json(ClawprintAPI.Problem(error: "Printer controls are disabled on this server."),status: .forbidden)
+            }
+            if api.pairing != nil || scoped {
+                guard let last = await api.monitor.lastReportAt, Date.now.timeIntervalSince(last) < 12 else {
+                    return try json(ClawprintAPI.Problem(error: "Wait for fresh printer status."),status: .conflict)
+                }
+            }
+            let command: PrinterCommand
+            do {
+                command = try ClawprintAPI.decoder.decode(PrinterCommand.self, from: try await body(request))
+            } catch {
+                return try json(ClawprintAPI.Problem(error: "Not a command: \(error)"), status: .badRequest)
+            }
+            do {
+                _ = try command.payload(sequenceID: "0") // validate before checking device state
+                if let reason = Self.refusal(for: command, printer: await api.monitor.snapshot,
+                                             alertTask: request.headers.first { $0.name.canonicalName == Self.taskHeader }?.value) {
+                    return try json(ClawprintAPI.Problem(error: reason), status: .conflict)
+                }
+                try access.requireCurrent()
+                if let expected = access.version { access.lease = try await api.monitor.checkVersion(expected, reserve: true) }
+                if case let .setMaterial(change) = command {
+                    guard let store = api.filament, let stamp = await api.monitor.lastReportAt,
+                          Date.now.timeIntervalSince(stamp) < 10, change.refusal(await api.monitor.snapshot) == nil else {
+                        return try json(ClawprintAPI.Problem(error:"Wait for a current idle printer report."), status:.conflict)
+                    }
+                    let revision = request.headers[.init("X-Clawprint-Revision")!].flatMap(Int.init)
+                    if scoped && revision == nil {
+                        return try json(ClawprintAPI.Problem(error:"Reopen the spool to review it."), status:.conflict)
+                    }
+                    do { try await store.beginMaterial(change, revision: revision, authorization: access) }
+                    catch { return try json(ClawprintAPI.Problem(error:"Cannot start this change. Check again in 30 seconds."), status:.conflict) }
+                }
+                if case let .stopDrying(id) = command { try await api.filament?.manualStop(id, authorization: access) }
+                try await api.transmit(command, authorization: access)
+                return try json(["sent": true], status: .accepted)
+            } catch let error as InventoryConflict {
+                return try json(ClawprintAPI.Problem(error: error.description), status: .conflict)
+            } catch let error as PrinterCommand.ValidationError {
+                return try json(ClawprintAPI.Problem(error: error.description), status: .badRequest)
+            } catch {
+                return try json(ClawprintAPI.Problem(error: "The printer isn't connected."), status: .serviceUnavailable)
+            }
+        }
+
+        group.get("events") { request, _ in
             let limit = request.uri.queryParameters.get("limit", as: Int.self) ?? 50
             var events = (try? await api.eventLog.all()) ?? []
             // Clients predating the two new enum cases reject the entire feed
@@ -307,27 +369,15 @@ public struct HTTPAPI: Sendable {
 
         // The still kept for an event, or a live frame. Bearer-authenticated (the Notification
         // Service Extension has the token).
-        v1.get("snapshot.jpg") { request, _ in
+        group.get("snapshot.jpg") { request, _ in
             guard let camera = api.camera else { return Response(status: .notFound) }
             if let id = request.uri.queryParameters.get("event") {
                 if let data = await camera.keptFrame(for: id) { return jpeg(data) }
                 return Response(status: .notFound)
             }
-            return jpeg(try await camera.frame())
+            guard let frame = try? await camera.frame() else { return Response(status: .badGateway) }
+            return jpeg(frame)
         }
-
-        // Camera: /camera/<key>/stream.m3u8, its HLS segments, and frame.jpeg, from go2rtc.
-        router.get("camera/:key/**") { request, context in
-            guard api.camera != nil else { return Response(status: .notFound) }
-            let requested = try context.parameters.require("key")
-            if let pairing = api.pairing {
-                guard await pairing.allowsCamera(requested) else { return Response(status: .unauthorized) }
-            } else if !constantTimeEqual(requested, api.cameraKey) { return Response(status: .unauthorized) }
-            let rest = context.parameters.getCatchAll().joined(separator: "/")
-            return try await api.video(rest, query: request.uri.query)
-        }
-
-        return router
     }
 
     static func isToken(_ s: String) -> Bool { (32...200).contains(s.count) && s.allSatisfy(\.isHexDigit) }

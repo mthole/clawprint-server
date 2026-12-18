@@ -4,7 +4,7 @@ rtsp:
   listen: ""
 webrtc:
   listen: ""
-streams:
-  printer: "rtspx://bblp:${PRINTER_ACCESS_CODE}@${PRINTER_HOST}:322/streaming/live/1"
 log:
   level: error
+streams:
+  printer: "rtspx://bblp:${PRINTER_ACCESS_CODE}@${PRINTER_HOST}:322/streaming/live/1"

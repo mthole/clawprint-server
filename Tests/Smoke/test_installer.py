@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[2] / "clawprint"
-VERSION = re.search(r"^version=([0-9.]+)$", SOURCE.read_text(), re.M)[1]
+VERSION = re.search(r"^version=([0-9.]+(?:-dev)?)$", SOURCE.read_text(), re.M)[1]
 
 DOCKER = """#!/bin/sh
 set -eu

@@ -69,6 +69,13 @@ def request(pin, path, expected, token=None, payload=None, method=None):
         conn.close()
 
 
+def pending_request():
+    return json.loads(compose("exec", "-T", "server", "python3", "-c",
+        "import json,pathlib; d=pathlib.Path('/data'); m=d/'printers.json';"
+        "p=d/'printers'/json.loads(m.read_text())['legacyPrinterID'] if m.exists() else d;"
+        "print((p/'request.json').read_text())"))
+
+
 def state(pin, token):
     return json.loads(request(pin, "/v1/state", 200, token))
 
