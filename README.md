@@ -9,13 +9,13 @@
 **[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Filament check](#will-this-print-run-out) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 > [!NOTE]
-> **The installer includes the read-only web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. We recommend build 5 for the notification fix. You can use the browser right away.
+> **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. We recommend build 5 for the notification fix. You can use the browser right away.
 
 ## How it works
 
 ![The H2C sends printer and AMS reports and one camera stream to Clawprint Server on Linux. The iPhone, web browser and Home Assistant connect locally. An optional relay sends progress and alerts through Apple to your phone.](docs/how-it-works.svg)
 
-The server runs in Docker and listens for printer updates while your phone sleeps. On home Wi-Fi you can open the camera, check history or use the controls you’ve enabled in the app. The browser has a read-only view. The optional Home Assistant integration adds camera, spool balances, humidity, drying status and print events alongside your existing sensors and automations.
+The server runs in Docker and listens for printer updates while your phone sleeps. On home Wi-Fi you can open the camera, check history or use the controls you’ve enabled in the app. Pair a read-only browser for a shared display, or give your own browser access to spool edits and printer controls. The optional Home Assistant integration adds camera, spool balances, humidity, drying status and print events alongside your existing sensors and automations.
 
 For [optional notifications](SECURITY.md#optional-notifications), the server sends event and progress data to the Clawprint relay, which delivers updates through Apple. You can leave your router’s incoming ports closed. Live video and controls still need a connection to your home network.
 
@@ -38,13 +38,13 @@ For [optional notifications](SECURITY.md#optional-notifications), the server sen
 
 Install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). Check that `docker info` and `docker compose version` work on the server. You’ll also need `curl`, `tar` and `sha256sum`.
 
-In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.4.0/clawprint-0.4.0.tar.gz) automatically selects the right image for your CPU.
+In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.5.0/clawprint-0.5.0.tar.gz) automatically selects the right image for your CPU.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.4.0/clawprint-0.4.0.tar.gz -o clawprint-0.4.0.tar.gz &&
-echo '198643e34d40ce7f41f94acb15e97d3493f48a48542b81ddd3e77b7808d8cd29  clawprint-0.4.0.tar.gz' | sha256sum -c - &&
-tar -xzf clawprint-0.4.0.tar.gz &&
-cd clawprint-0.4.0
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.5.0/clawprint-0.5.0.tar.gz -o clawprint-0.5.0.tar.gz &&
+echo '105b82d7d3cf050cfdd5d3e6c82b0d4a0c398991e4c7fe5b677522052688cc78  clawprint-0.5.0.tar.gz' | sha256sum -c - &&
+tar -xzf clawprint-0.5.0.tar.gz &&
+cd clawprint-0.5.0
 ```
 
 ### 2. Start the server
@@ -114,7 +114,12 @@ For a desk monitor or tablet, run this in the installer folder.
 
 1. Open the **HTTPS address** printed in the terminal. The installer creates a local certificate. If the browser warns about it, compare its SHA-256 fingerprint with the one in the terminal before continuing. Stop if they differ or you can’t verify the certificate.
 2. Enter the **browser code** within five minutes. It works once. Run the command again for another browser.
-3. Watch the camera, open it full screen, follow the current job and check temperatures and spool details. The dashboard stays read-only even if you’ve enabled iPhone controls.
+3. Watch the camera, open it full screen, follow the current job and check temperatures and spool details. A viewer stays read-only even if printer controls are on.
+
+**To make changes from a trusted computer**, run `./clawprint web --edit` on the server. Choose **Editor** at sign-in or click **View only** on an existing dashboard, then enter the new code. Each browser needs its own pairing. An upgrade keeps every existing viewer read-only.
+
+- Click a spool to set its remaining grams or percentage, replace it, or move it to storage. Open an alert to dismiss or restore it across Clawprint. The printer can still report a dismissed condition.
+- With [printer controls enabled](QUICKSTART.md#options-after-the-test), you can also pause, resume or stop a job, change the chamber light, control drying and assign supported profiles to untagged rolls while idle. Review and confirm the requested change, then watch for the printer to report it.
 
 The browser stays signed in for 30 days. Sign out on shared computers. Use `./clawprint viewers` to list browsers and camera clients, then `./clawprint viewers revoke ID` to remove one.
 
@@ -142,28 +147,30 @@ Keep your existing Bambu sensors and controls as needed. Choose a single owner f
 
 ## Will this print run out?
 
-Enter the original net weight and current balance for each untagged spool in the app. Enable optional file access on your server with `./clawprint usage on`. When Clawprint can match a slice to the current job, it compares the grams needed in each bay with that roll’s available estimate. The web dashboard flags shortages and opted-in phones can receive a warning. Missing data stays unknown.
+Enter the original net weight and current balance for each untagged spool in the app or an editor browser. Enable optional file access on your server with `./clawprint usage on`. When Clawprint can match a slice to the current job, it compares the grams needed in each bay with that roll’s available estimate. The web dashboard flags shortages and opted-in phones can receive a warning. Missing data stays unknown.
 
 **Internal storage can hide a print from the server.** The [optional Bambu Studio helper](QUICKSTART.md#prints-on-internal-storage) can supply the matching estimate over SSH. It sends a hash of the job title, plate, layer count, time and weights. The model stays on your computer.
 
-Automatic deductions are a separate choice in **Filament & drying**. A finished job with a verified assignment can debit the original manual roll once. When a roll runs out, confirm the replacement in the app and review the split. Clawprint won’t charge the entire print to the replacement.
+Choose automatic deductions separately in **Filament & drying** on the phone. Clawprint updates a tracked roll once the print finishes successfully.
+
+**Changed a spool mid-print?** If Clawprint can match one runout to a single filament and a layer in the slice, enter the replacement’s net weight **when you loaded it**. Confirm the split to mark the old roll empty. Only estimated usage after the swap comes off the new roll at completion. If you already accounted for that usage, choose the adjusted weight option. When the split is uncertain, review the balance manually. [How split estimates work](QUICKSTART.md#after-a-runout)
 
 ## Upgrade
 
 [Download and extract](#1-get-the-installer) the new installer next to the existing folder on the **same Linux server**. Keep your existing volumes and pairing. If you use notifications, update the app in TestFlight to 0.2 build 4 or later.
 
-Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0 through 0.3.1) and run the following commands.
+Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0 through 0.4.0) and run the following commands.
 
 ```sh
-old=clawprint-0.3.1
+old=clawprint-0.4.0
 "$old/clawprint" stop &&
-cp -p "$old/.env" clawprint-0.4.0/.env &&
-cd clawprint-0.4.0 &&
+cp -p "$old/.env" clawprint-0.5.0/.env &&
+cd clawprint-0.5.0 &&
 ./clawprint start &&
 ./clawprint doctor --camera
 ```
 
-Open the app and confirm it reconnects. Use `./clawprint web` for the [new browser dashboard](#web-dashboard). If you customized the old Compose file, review [the upgrade notes](ARCHITECTURE.md#persistence-and-updates) first.
+Open the app and confirm it reconnects. Use `./clawprint web` for the [browser dashboard](#web-dashboard). If you customized the old Compose file, review [the upgrade notes](ARCHITECTURE.md#persistence-and-updates) first.
 
 ## Troubleshooting
 
@@ -234,7 +241,7 @@ This pilot targets one H2C per installation. The portable package has been teste
 ```sh
 git clone https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout v0.4.0
+git checkout v0.5.0
 ./clawprint build
 ./clawprint setup
 ```
