@@ -247,10 +247,11 @@ python3 -m unittest discover -s Tests/Smoke -p 'test_*.py'
 ./clawprint build
 python3 Tests/Smoke/test_stack.py
 python3 Tests/Smoke/test_viewers.py
+python3 Tests/Smoke/test_camera_modes.py
 python3 Tests/Smoke/test_accounting.py
 ```
 
-The last three tests run isolated simulated printers on loopback. They check pairing, viewer permissions, simultaneous playback over a single upstream connection, idle shutdown, revocation, restarts, FTPS accounting and a same-color replacement. The fixture generates a video pattern locally and uses synthetic reports. Run the stack test on a development machine with an available Docker subnet.
+The last four tests run isolated simulated printers on loopback. They check pairing, viewer permissions, simultaneous playback over one printer connection, idle shutdown, unattended camera recovery, revocation, restarts, FTPS accounting and a same-color replacement. The camera policy test also checks that printing mode keeps video ready through a pause and releases it after the job. The fixture generates a video pattern locally and uses synthetic reports. Run each test separately on a development machine with an available Docker subnet.
 
 </details>
 
