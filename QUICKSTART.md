@@ -110,11 +110,20 @@ Changing server options restarts the relay briefly. Do this between jobs. These 
 
 ## After a runout
 
-1. Replace the roll at the printer and check that the intended tray has resumed feeding. Keep the replacement’s net filament weight when loaded, excluding the spool.
-2. In an editor browser or Clawprint 0.2 build 6 or later, tap the affected spool. Choose the new roll or open its saved balance. Select **When loaded** with the reported layer if the weight predates extrusion from the new roll. Review the estimated deduction before confirming. This records the previous roll as empty.
-3. If you already adjusted the balance to include the entire job, choose the adjusted option instead. A partial, current weight and a weight at loading are different. If you only have a partial weight, weigh again at the end and record it then.
+Clawprint can split a single-filament print across two manually tracked rolls. It needs usage estimates and deductions enabled, one recorded runout and a matching slice with layer data.
 
-The split requires usage estimates and deductions, one verified manual roll and one identifiable runout in a single-filament job. It uses the midpoint of the runout layer in Studio’s extrusion data. Extra purge material and the exact position within the layer are unknown. The new balance stays at the loaded amount until a successful finish. A missing estimate, another swap, an ambiguous job or a canceled print can require manual review.
+1. Replace the roll at the printer. Note the grams of filament on the replacement **when you load it**, excluding the spool. Check that printing resumes from the intended tray.
+2. Before the print finishes, tap that spool in the [web editor](#web-dashboard) or iPhone app. **Using iPhone build 4 or 5?** Use the web editor. Choose **Edit balance** if you already saved the replacement on your phone, or **Track this roll** if the bay has no manual balance. **Replace roll** records a different physical spool.
+3. Choose the timing below, then check the layer and estimated deduction before confirming.
+
+| Weight entered | Web editor | iPhone 0.2 build 6 or later |
+| --- | --- | --- |
+| At loading | **When loaded at layer …** | Turn **Weight when loaded** on |
+| Already adjusted for the entire print | **Already adjusted for this print** | Turn **Weight when loaded** off |
+
+With the loading weight, Clawprint marks the spent roll empty. A 400 g refill with 120 g of printing left will show 400 g until the print finishes successfully, then about 280 g. Keep the same timing choice for further edits. Saving from an older app can cancel the pending deduction.
+
+Clawprint estimates usage from the midpoint of the runout layer in the sliced extrusion data. The exact position in that layer and extra purge waste are unknown. **Only have a weight measured partway through the rest of the job?** Weigh again after printing and enter the final balance. Do the same if the estimate is missing, you change rolls again or the job is canceled.
 
 ## Prints on internal storage
 

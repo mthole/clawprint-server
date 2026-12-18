@@ -153,7 +153,7 @@ Enter the original net weight and current balance for each untagged spool in the
 
 Choose automatic deductions separately in **Filament & drying** on the phone. Clawprint updates a tracked roll once the print finishes successfully.
 
-**Changed a spool mid-print?** If Clawprint can match one runout to a single filament and a layer in the slice, enter the replacement’s net weight **when you loaded it**. Confirm the split to mark the old roll empty. Only estimated usage after the swap comes off the new roll at completion. If you already accounted for that usage, choose the adjusted weight option. When the split is uncertain, review the balance manually. [How split estimates work](QUICKSTART.md#after-a-runout)
+**Changed a spool mid-print?** Open the affected spool before the job finishes. If you use iPhone build 4 or 5, use the [web editor](#web-dashboard) to confirm the swap. With a verified runout and layer data, Clawprint can mark the old roll empty and deduct just the estimated usage after the swap. [Choose the right weight and confirm the estimate](QUICKSTART.md#after-a-runout).
 
 ## Upgrade
 
@@ -254,11 +254,14 @@ python3 -m unittest discover -s Tests/Smoke -p 'test_*.py'
 ./clawprint build
 python3 Tests/Smoke/test_stack.py
 python3 Tests/Smoke/test_viewers.py
+python3 Tests/Smoke/test_editors.py
 python3 Tests/Smoke/test_camera_modes.py
 python3 Tests/Smoke/test_accounting.py
 ```
 
-The last four tests run isolated simulated printers on loopback. They check pairing, viewer permissions, simultaneous playback over one printer connection, idle shutdown, unattended camera recovery, revocation, restarts, FTPS accounting and a same-color replacement. The camera policy test also checks that printing mode keeps video ready through a pause and releases it after the job. The fixture generates a video pattern locally and uses synthetic reports. Run each test separately on a development machine with an available Docker subnet.
+Run the five Docker tests one at a time on a development machine with an available Docker subnet. They use loopback ports, a simulated printer and a local video pattern. They cover pairing, read-only access, editor confirmations and revocation, camera sharing, recovery and idle shutdown, FTPS accounting and a same-color replacement.
+
+With both `clawprint-server:0.4.0` and `clawprint-server:0.5.0` already available locally, run `python3 Tests/Smoke/test_swap_upgrade.py` to test a mid-print upgrade. It confirms a previously saved replacement in the web editor, restarts the test server and verifies that repeated finish reports deduct the post-swap amount just once.
 
 </details>
 
