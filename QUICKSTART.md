@@ -92,7 +92,7 @@ The server works locally with alerts off. For optional push alerts and Live Acti
 
 ### Choose what reaches your phone
 
-With iPhone build 7 and server 0.6, open **… → Settings → Alert types** on home Wi-Fi. All 14 alert types start on. Choose **Needs attention** to keep warnings and pauses, or choose individual events and tap **Save**. You can turn off **Runout detected** and keep **Paused for a refill** if you only want to be called over when the printer needs you. Each phone has its own choices. Saving them leaves enrollment, print history and Live Activities alone.
+With TestFlight build 6 or later and server 0.6 or later, open **… → Settings → Alert types** on home Wi-Fi. All 14 alert types start on. Choose **Needs attention** to keep warnings and pauses, or choose individual events and tap **Save**. You can turn off **Runout detected** and keep **Paused for a refill** if you only want to be called over when the printer needs you. Each phone has its own choices. Saving them leaves enrollment, print history and Live Activities alone.
 
 **Check the first layer** is a reminder to inspect your plate. Clawprint waits until the printer has reported both the first and second layers and kept printing for 15 seconds. An inspection, a pause or interrupted reports can delay or skip the reminder. A very short print may finish without it.
 

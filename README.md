@@ -9,7 +9,7 @@
 **[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Filament check](#will-this-print-run-out) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 > [!NOTE]
-> **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. Use build 7 for per-phone alert choices and personality packs. You can use the browser right away.
+> **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. Use TestFlight build 6 or later for per-phone alert choices and personality packs. You can use the browser right away.
 
 ## How it works
 
@@ -102,7 +102,7 @@ Choose **Turn On** after pairing and allow notifications in iOS, or opt in later
 2. Turn it on and tap **Send Test Notification**. Look for **Clawprint test**. You can do this with the printer idle and controls off.
 3. Allow **Live Activities** in iPhone Settings. The next print will show progress on the Lock Screen.
 
-In **Settings → Alert types** (build 7), choose which events should reach this iPhone. For example, leave **Paused for a refill** on and turn **Runout detected** off to hear about a filament change only when the printer needs you. Other phones, Live Activities and print history keep their own behavior.
+In **Settings → Alert types** (TestFlight build 6 or later), choose which events should reach this iPhone. For example, leave **Paused for a refill** on and turn **Runout detected** off to hear about a filament change only when the printer needs you. Other phones, Live Activities and print history keep their own behavior.
 
 **Check the first layer** waits for 15 seconds of continued printing after the layer counter changes from 1 to 2. It asks you to look for lifting or gaps. A pause, inspection or gap in printer reports can delay or skip the reminder.
 
