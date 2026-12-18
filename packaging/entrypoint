@@ -174,7 +174,7 @@ def viewer_command(args):
     with (VIEW / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         records = {}
-        for file in sorted(VIEW.glob("web-*")):
+        for file in sorted([*VIEW.glob("web-*"), *VIEW.glob("editor-*")]):
             try:
                 end = int(file.read_text())
             except FileNotFoundError:
@@ -183,7 +183,9 @@ def viewer_command(args):
                 file.unlink(missing_ok=True)
             else:
                 date = dt.datetime.fromtimestamp(end, dt.timezone.utc)
-                records["web-" + file.name[4:16]] = (file, "Browser until " + date.isoformat())
+                prefix, suffix = file.name.split("-", 1)
+                label = "Editor" if prefix == "editor" else "Browser"
+                records[prefix + "-" + suffix[:12]] = (file, label + " until " + date.isoformat())
         for file in sorted(VIEW.glob("camera-*")):
             records[file.name] = (file, "Camera only")
         for file in sorted(VIEW.glob("ha-*")):
@@ -201,19 +203,25 @@ def viewer_command(args):
             print("Viewer revoked.")
             return
         url = viewer_url()
-        if args in (["web"], ["web", "--code"]):
+        if args in (["web"], ["web", "--code"], ["web", "--edit"], ["web", "--edit", "--code"]):
+            editor = "--edit" in args
+            prefix = "edit-invite-" if editor else "invite-"
             code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
-            for old in VIEW.glob("invite-*"):
+            for old in VIEW.glob(prefix + "*"):
                 old.unlink(missing_ok=True)
-            put(VIEW / ("invite-" + digest(code)), str(now + 300))
-            if len(args) == 2:
+            put(VIEW / (prefix + digest(code)), str(now + 300))
+            if "--code" in args:
                 sys.stdout.write(code)
                 return
             print("Open", url + "/")
             if ENV.get("CLAWPRINT_PROXY") != "1":
                 print("Check the server certificate SHA-256 fingerprint", pin())
-            print("Browser code", "-".join(code[i:i+4] for i in range(0, 12, 4)))
-            print("Use once within five minutes. This browser can view the printer for 30 days.")
+            print("Editor code" if editor else "Browser code", "-".join(code[i:i+4] for i in range(0, 12, 4)))
+            if editor:
+                print("Choose Editor. Use once within five minutes on a trusted browser.")
+                print("For 30 days it can manage spools and alerts and use enabled printer controls.")
+            else:
+                print("Use once within five minutes. This browser can view the printer for 30 days.")
             return
         if args[0] == "homeassistant" and len(args) in (2, 3):
             name = args[1]
@@ -332,7 +340,7 @@ def main(args):
         if TLS.is_dir():
             os.rename(TLS, DATA / ("previous-tls-" + secrets.token_hex(6)))
         certificate()
-        for pattern in ("invite-*", "web-*", "camera-*", "ha-*"):
+        for pattern in ("invite-*", "edit-invite-*", "editor-*", "web-*", "camera-*", "ha-*"):
             for path in VIEW.glob(pattern):
                 path.unlink(missing_ok=True)
         for pattern in ("device-*", "invite-*"):

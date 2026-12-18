@@ -22,6 +22,8 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
+from layers import cumulative
+
 MAX_MODEL = 64 * 1024 * 1024
 MAX_XML = 1024 * 1024
 META = "Metadata/slice_info.config"
@@ -51,11 +53,13 @@ def estimate(archive, request):
     weights = [float(m.attrib["value"]) for m in plate.findall("metadata") if m.get("key") == "weight"]
     require(len(weights) == 1 and 0 < weights[0] <= 50000)
     slots, seen, grams = request["slots"], set(), {}
+    amounts = {}
     for element in plate.findall("filament"):
         index = int(element.attrib["id"]) - 1
         used = float(element.attrib["used_g"])
         require(index not in seen and math.isfinite(used) and used >= 0)
         seen.add(index)
+        amounts[index+1] = used
         if used == 0:
             continue
         require(0 <= index < len(slots) and isinstance(slots[index], str))
@@ -63,7 +67,12 @@ def estimate(archive, request):
         require(re.fullmatch(r"(?:[0-3]:[0-3]|(?:12[89]|13[0-5]):0)", bay))
         grams[bay] = grams.get(bay, 0.0) + used
     require(grams and abs(sum(grams.values()) - weights[0]) <= 0.1)
-    return {"request": request, "grams": grams, "total": weights[0], "at": int(time.time())}
+    result = {"request": request, "grams": grams, "total": weights[0], "at": int(time.time())}
+    with zipfile.ZipFile(archive) as z:
+        path = cumulative(z, request["plate"], request.get("layers"), amounts)
+    if path is not None:
+        result["layerGrams"] = {next(iter(grams)): path}
+    return result
 
 
 class PrinterFTP(ftplib.FTP_TLS):
@@ -165,15 +174,24 @@ def match_receipt(receipts, request):
         require(isinstance(bay, str) and re.fullmatch(r"(?:[0-3]:[0-3]|(?:12[89]|13[0-5]):0)", bay))
         grams[bay] = grams.get(bay, 0.0) + used
     require(grams and abs(sum(grams.values()) - total) <= 0.1)
-    return {"request": request, "grams": grams, "total": total, "at": int(time.time())}
+    result = {"request": request, "grams": grams, "total": total, "at": int(time.time())}
+    if "cumulative" in receipt:
+        path = receipt["cumulative"]
+        require(len(grams) == 1 and sum(float(v) > 0 for v in receipt["filaments"].values()) == 1)
+        require(isinstance(path, list) and len(path) == receipt["layers"]+1 and len(path) <= 12001)
+        require(all(type(v) in (int, float) and math.isfinite(v) for v in path) and
+                path[0] == 0 and all(a <= b for a, b in zip(path, path[1:])) and
+                abs(path[-1] - sum(grams.values())) <= 0.001)
+        result["layerGrams"] = {next(iter(grams)):path}
+    return result
 
 
 def import_slice(root, stream):
     try:
         request = json.loads((root / "request.json").read_text())
         require(request and request.get("layers"))
-        raw = stream.read(32769)
-        require(0 < len(raw) <= 32768)
+        raw = stream.read(256 * 1024 + 1)
+        require(0 < len(raw) <= 256 * 1024)
         result = match_receipt(json.loads(raw), request)
         require(publish(root, result))
     except (ValueError, OSError, TypeError, KeyError, OverflowError, RecursionError):
@@ -193,7 +211,12 @@ def publish(root, result):
             current = json.loads(output.read_text())
             if current.get("request") == result["request"]:
                 require(current["grams"] == result["grams"] and current["total"] == result["total"])
-                return True
+                if "layerGrams" not in result:
+                    return True
+                if "layerGrams" in current:
+                    require(current["layerGrams"] == result["layerGrams"])
+                    return True
+                # Exact same verified plate and totals, now with layer boundaries.
         with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as file:
             json.dump(result, file, allow_nan=False)
         os.replace(file.name, output)

@@ -2,7 +2,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
-version=0.4.0
+version=0.5.0
 release="https://github.com/mthole/clawprint-server/releases/download/v$version"
 export CLAWPRINT_IMAGE_TAG="$version"
 image="clawprint-server:$version"
@@ -17,11 +17,12 @@ Clawprint for H2C on Linux
   ./clawprint pair                Show a one-time QR code
   ./clawprint pair --text         Pipe a five-minute pairing code to a clipboard
   ./clawprint web                 Pair one read-only browser
+  ./clawprint web --edit          Pair a browser for controls and inventory
   ./clawprint import-slice         Read a matching Studio estimate from stdin
   ./clawprint camera-mode [on-demand|printing|always]  View or set the shared video buffer policy
   ./clawprint camera NAME         Add a camera-only client such as Home Assistant
   ./clawprint homeassistant NAME  Pair a read-only Home Assistant integration
-  ./clawprint viewers             List browser, camera and HA readers
+  ./clawprint viewers             List editors, viewers, camera and HA readers
   ./clawprint viewers revoke ID   Remove one viewer
   ./clawprint devices             List paired device IDs and dates (UTC)
   ./clawprint revoke ID           Disconnect one phone
@@ -178,7 +179,7 @@ case "$1" in
     import-slice) [ "$#" -eq 1 ] || fail "Pipe a Studio estimate on stdin."; operator usage;;
     web|camera|viewers|homeassistant)
         case "$1" in
-            web) [ "$#" -eq 1 ] || fail "Run ./clawprint web.";;
+            web) [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --edit ]; } || fail "Run ./clawprint web or ./clawprint web --edit.";;
             camera) [ "$#" -eq 2 ] || fail "Specify a name, e.g. ./clawprint camera homeassistant.";;
             homeassistant) [ "$#" -eq 2 ] || fail "Specify a name, e.g. ./clawprint homeassistant home.";;
             viewers) if [ "$#" -ne 1 ]; then

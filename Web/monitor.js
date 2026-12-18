@@ -1,6 +1,6 @@
 'use strict';
 
-// The monitor uses a read-only HttpOnly session. No app credentials live in JS.
+// Browser permissions are verified on the server. No app credentials live in JS.
 const $ = id => document.getElementById(id);
 const root = document.documentElement;
 const video = $('video');
@@ -109,6 +109,7 @@ function spool(unit,t) {
       $('detail-roll').replaceChildren(reel(t));
       text('detail-balance',t.percent == null ? 'No remaining amount reported' : amount+' left'+
         (t.estimate?' · '+Math.round(t.grams)+' g estimated':''));
+      editorUI.spoolActions(unit,t,id);
       $('details').showModal();
     };
   }
@@ -117,7 +118,7 @@ function spool(unit,t) {
 $('dismiss').onclick = () => $('details').close();
 let lastRacks;
 function racks(units) {
-  const key = JSON.stringify(units);
+  const key = JSON.stringify([units,editorUI.rackKey]);
   if (key===lastRacks) return;
   lastRacks = key;
   const sorted = [...units].sort((a,b) => Number(a.single)-Number(b.single));
@@ -150,7 +151,12 @@ function racks(units) {
       const label = node('span');
       label.append(icon('heat'),'Drying'+(unit.drying.temperature?' at '+deg(unit.drying.temperature):''));
       line.append(label,node('span','',duration(unit.drying.minutesLeft)+' left'));
+      editorUI.dry(unit,line);
       item.append(line);
+    } else {
+      const line=node('div','dry');
+      editorUI.dry(unit,line);
+      if(line.childElementCount) item.append(line);
     }
     return item;
   }));
@@ -345,6 +351,7 @@ function locked(reason='') {
   if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   feed.classList.remove('expanded');
   fullLabel();
+  editorUI.reset();
   $('signout').close();
   $('details').close();
   $('app').hidden = true;
@@ -373,7 +380,9 @@ function refresh(data) {
   document.title = (percent==null?'':percent+'% · ')+data.name+' · Clawprint';
   text('online', data.online?'Connected':'Offline');
   $('online').classList.toggle('ok',data.online);
-  issue('notice',data.printer?.issue || '');
+  editorUI.update(data);
+  issue('notice',!data.fresh&&data.online?'Waiting for a fresh printer report. Controls are unavailable.':
+    data.alerts?.length?'':data.printer?.issue || '');
   renderJob(data.printer,data.lastReport);
   racks(data.printer?.units ?? []);
   supplyCheck(data.online ? data.supply : null);
@@ -399,6 +408,7 @@ async function poll() {
   } catch {
     if (seq!==requestSequence) return;
     if (paired) {
+      editorUI.offline();
       text('online','Reconnecting');
       $('online').classList.remove('ok');
       issue('notice','Connection lost. Showing the last report while Clawprint reconnects.');
@@ -416,8 +426,8 @@ $('pair').onsubmit = async e => {
   $('connect').disabled = true;
   issue('login-error','');
   try {
-    const res = await post('login',{code:$('code').value.trim()});
-    if (res.status===401) return locked('That code is invalid or expired. Run ./clawprint web for a new one.');
+    const res = await post('login',{code:$('code').value.trim(),role:editorUI.role});
+    if (res.status===401) return locked('That code is invalid, expired or for another access level.');
     if (!res.ok) throw new Error();
     $('code').value = '';
     await poll();
@@ -448,4 +458,5 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('pagehide',suspend);
 window.addEventListener('pageshow',e=>{ if (e.persisted) poll(); });
 $('entry').hidden = true;
+editorUI.bind();
 poll();

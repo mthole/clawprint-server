@@ -9,6 +9,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-title" content="Clawprint">
   <link rel="stylesheet" href="/monitor.css">
+  <script defer src="/editor.js"></script>
   <script defer src="/monitor.js"></script>
 </head>
 <body>
@@ -25,23 +26,33 @@
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
     <symbol id="printer" viewBox="0 0 24 24"><path d="M3 19V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14m-19 2h20M4 8h16M9 8v3l3 3 3-3V8M7 17h10"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="m14 6 4 4M4 16 17 3a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20l-5 1z"/></symbol>
+    <symbol id="lamp" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4M9 15c0-3-4-3-4-8a7 7 0 0 1 14 0c0 5-4 5-4 8Z" transform="translate(0 1)"/></symbol>
+    <symbol id="bell" viewBox="0 0 24 24"><path d="M12 3v1m-2 16a2.5 2.5 0 0 0 4 0M5 11a7 7 0 1 1 14 0l1.5 6h-17Z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
     <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   </svg>
 
   <main id="entry">
     <section class="pair panel">
       <div class="pair-head"><img src="/apple-touch-icon.png" alt="" width="40" height="40"><span>Clawprint</span></div>
-      <h1>View your printer</h1>
+      <h1>Connect to your printer</h1>
+      <div class="roles" aria-label="Browser access" role="group">
+        <button id="choose-viewer" aria-pressed="true">View only</button>
+        <button id="choose-editor" aria-pressed="false">Editor</button>
+      </div>
       <p>Run this in the Clawprint folder on your server to get a one-time browser code.</p>
-      <pre><span aria-hidden="true">$ </span><code>./clawprint web</code></pre>
+      <pre><span aria-hidden="true">$ </span><code id="pair-command">./clawprint web</code></pre>
       <form id="pair" autocomplete="off">
-        <label for="code">Browser code</label>
+        <label for="code" id="code-label">Browser code</label>
         <input id="code" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters" maxlength="18" placeholder="XXXX-XXXX-XXXX" aria-describedby="login-note" required>
         <p class="note" id="login-note">Your code expires in five minutes.</p>
         <button id="connect" type="submit">Open dashboard <svg aria-hidden="true"><use href="#arrow"/></svg></button>
         <div role="alert" id="login-error" hidden></div>
       </form>
-      <div class="hint"><svg aria-hidden="true"><use href="#eye"/></svg>View only · Stays paired for 30 days</div>
+      <div class="hint" id="pair-hint"><svg aria-hidden="true"><use href="#eye"/></svg>View only · Stays paired for 30 days</div>
       <noscript>Enable JavaScript to open this local dashboard.</noscript>
     </section>
   </main>
@@ -52,7 +63,8 @@
         <div class="brand"><img src="/apple-touch-icon.png" width="38" height="38" alt=""><span>Clawprint</span></div>
         <div class="device"><h1 id="name">H2C</h1><span id="online" role="status" class="badge">Connecting</span></div>
         <div class="actions">
-          <span class="read"><svg aria-hidden="true"><use href="#eye"/></svg>View only</span>
+          <button id="access" class="read"><svg aria-hidden="true"><use href="#eye"/></svg><span>View only</span></button>
+          <button class="tool" id="alerts" aria-label="Printer alerts" title="Printer alerts"><svg aria-hidden="true"><use href="#bell"/></svg><span id="count" hidden></span></button>
           <button class="tool" id="theme" aria-label="Switch theme" title="Switch theme"><svg aria-hidden="true"><use href="#moon"/></svg></button>
           <button class="tool" id="leave" aria-label="Sign out" title="Sign out"><svg aria-hidden="true"><use href="#exit"/></svg></button>
         </div>
@@ -60,6 +72,7 @@
     </header>
     <main class="wrap dashboard">
       <p id="notice" role="alert" hidden></p>
+      <button id="attention" hidden><svg aria-hidden="true"><use href="#bell"/></svg><span id="attention-text"></span><strong>Review</strong></button>
       <div class="overview">
         <section class="feed" id="feed" aria-label="Printer camera">
           <video id="video" playsinline autoplay muted disablepictureinpicture aria-label="Live view of the print bed"></video>
@@ -89,6 +102,7 @@
               <div><dt>Finish</dt><dd id="finish"></dd></div>
               <div><dt>Layer</dt><dd id="layer"></dd></div>
             </dl>
+            <div id="commands" hidden></div>
           </section>
           <section class="temps panel" aria-label="Printer temperatures">
             <div class="section-line"><h2>Temperatures <span>°C</span></h2><span id="door"></span></div>
@@ -109,7 +123,43 @@
       <h2 id="detail-label"></h2>
       <div id="detail-roll"></div>
       <p id="detail-balance"></p>
+      <div id="roll-actions"></div>
     </dialog>
+    <dialog id="access-dialog" aria-labelledby="access-title">
+      <h2 id="access-title">Enable editing</h2>
+      <p id="access-info">Pair this browser with an editor code from your Clawprint server.</p>
+      <form id="upgrade" autocomplete="off">
+        <pre><code>./clawprint web --edit</code></pre>
+        <label for="edit-code">Editor code</label>
+        <input id="edit-code" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters" maxlength="18" placeholder="XXXX-XXXX-XXXX" required>
+        <p class="fine">Use a trusted browser. It will have editing access for 30 days.</p>
+        <div role="alert" id="upgrade-error" hidden></div>
+      </form>
+      <div class="buttons"><button class="quiet" data-close>Cancel</button><button form="upgrade" id="upgrade-btn">Enable editing</button></div>
+    </dialog>
+    <dialog id="alerts-dialog" aria-labelledby="alerts-heading">
+      <h2 id="alerts-heading">Printer alerts</h2>
+      <p id="alerts-help"></p>
+      <div id="alerts-list"></div>
+      <p id="alerts-error" role="alert" hidden></p>
+      <div class="buttons"><button data-close>Done</button></div>
+    </dialog>
+    <dialog id="configure" aria-labelledby="config-title">
+      <p id="config-place"></p>
+      <h2 id="config-title"></h2>
+      <form id="config-form">
+        <div id="inputs"></div>
+        <p id="config-error" role="alert" hidden></p>
+        <div class="buttons"><button type="button" class="quiet" data-close>Cancel</button><button type="submit">Review</button></div>
+      </form>
+    </dialog>
+    <dialog id="review" aria-labelledby="action-title" aria-describedby="action-detail">
+      <h2 id="action-title"></h2>
+      <p id="action-detail"></p>
+      <p id="action-error" role="alert" hidden></p>
+      <div class="buttons"><button id="cancel-action" class="quiet" data-close autofocus>Cancel</button><button id="do-action">Confirm</button></div>
+    </dialog>
+    <div id="result" role="status" hidden></div>
     <dialog id="signout" aria-labelledby="logout-title">
       <h2 id="logout-title">Sign out of this browser?</h2>
       <p>You'll need a new browser code to reconnect. Your print and other viewers will keep going.</p>

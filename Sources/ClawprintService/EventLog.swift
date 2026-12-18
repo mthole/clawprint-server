@@ -35,7 +35,7 @@ public actor EventLog {
     }
 
     /// Keep HA polls bounded. Only an initial poll needs to read historical events.
-    func recent() throws -> [PrinterEvent] {
+    public func recent() throws -> [PrinterEvent] {
         if let tail { return tail }
         let events = Array(try all().suffix(32))
         tail = events

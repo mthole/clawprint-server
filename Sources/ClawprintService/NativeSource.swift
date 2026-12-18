@@ -28,6 +28,7 @@ struct UsageResult: Codable, Sendable {
     let grams: [String:Double]
     let total: Double
     let at: Int
+    var layerGrams: [String:[Double]]?
 
     func matches(_ q: UsageRequest, now: Int) -> Bool {
         request == q && at >= q.start && at <= now && total.isFinite && total > 0 &&
@@ -72,8 +73,8 @@ extension FilamentBook {
                     if first.layers == nil { first.layers = request?.layers }
                     if first == request { current.request = first } else { current.changed = true }
                 }
-                if p.skippedObjects == true { current.changed = true }
             }
+            if p.skippedObjects == true { current.changed = true }
             if p.isPrinting {
                 if current.wasOut == false && p.reportedRunout {
                     runout(p,session:current,at:now)
@@ -96,7 +97,7 @@ extension FilamentBook {
         return FilamentSource(at:now, start:local?.start ?? 0, job:p.jobName ?? "",
             phase:p.gcodeState.raw.lowercased(), grams:allowed?.grams ?? [:], weightAt:allowed?.at ?? 0,
             trays:approvedMaterials(p), trackingFree:true, dryingFree:controls, total:allowed?.total ?? 0,
-            pickedUp:local?.pickedUp)
+            pickedUp:local?.pickedUp,layerGrams:allowed?.layerGrams)
     }
 
     func approvedMaterials(_ p: PrinterSnapshot) -> [String:FilamentSource.Material] {

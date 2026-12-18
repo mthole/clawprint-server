@@ -13,6 +13,9 @@ import time
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
+from layers import cumulative
+
 
 def require(condition):
     if not condition:
@@ -68,11 +71,13 @@ def read_slice(path):
             require(0 < index <= 64 and index not in amounts and math.isfinite(grams) and grams >= 0)
             amounts[index] = grams
         require(amounts and abs(sum(amounts.values()) - total) <= 0.1)
+        profile = cumulative(z, number, int(counts[0]), amounts)
     after = path.stat()
     require((before.st_size, before.st_mtime_ns, before.st_ino) ==
             (after.st_size, after.st_mtime_ns, after.st_ino))
     return dict(jobHash=hashlib.sha256(name.encode()).hexdigest(), sliced=int(before.st_mtime),
-                plate=number, layers=int(counts[0]), total=total, filaments=amounts)
+                plate=number, layers=int(counts[0]), total=total, filaments=amounts,
+                **({"cumulative": profile} if profile is not None else {}))
 
 
 def receipts(paths):
@@ -103,7 +108,11 @@ def ssh_command(host, container):
 
 def submit(command, proofs):
     encoded = json.dumps(proofs, allow_nan=False).encode()
-    require(0 < len(encoded) <= 32768)
+    if len(encoded) > 256 * 1024:
+        # Many open plates should never prevent a whole-job estimate.
+        encoded = json.dumps([{k:v for k,v in r.items() if k != "cumulative"} for r in proofs],
+                             allow_nan=False).encode()
+    require(0 < len(encoded) <= 256 * 1024)
     try:
         result = subprocess.run(command, input=encoded, capture_output=True, timeout=15)
     except (subprocess.TimeoutExpired, OSError):

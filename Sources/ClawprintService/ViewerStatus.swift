@@ -10,6 +10,35 @@ struct ViewerStatus: Encodable {
     let camera: Bool
     let supply: SupplyCheck?
     let printer: Print?
+    let access: String
+    let alerts: [ClawprintAPI.PrinterAlert]
+    let fresh: Bool
+    let editor: Editor?
+
+    struct Editor: Encodable {
+        let version: UUID
+        let controls: Bool
+        let light: Bool?
+        let revision: Int?
+        let replacement: Filament.Replacement?
+        let profiles: [Profile]
+    }
+    struct Profile: Encodable {
+        let code: String
+        let name: String
+    }
+    struct Saved: Encodable {
+        let id: String
+        let name: String
+        let grams: Double
+    }
+    struct Editable: Encodable {
+        let track: Bool
+        let name: String?
+        let capacity: Int?
+        let profile: String?
+        let stored: [Saved]
+    }
 
     struct Print: Encodable {
         let state: String
@@ -32,6 +61,7 @@ struct ViewerStatus: Encodable {
     struct Unit: Encodable {
         let name: String
         let single: Bool
+        let number: Int?
         let humidity: Int?
         let temperature: Double?
         let drying: AMSUnit.Drying?
@@ -48,17 +78,26 @@ struct ViewerStatus: Encodable {
         let percent: Int?
         let estimate: Bool
         let grams: Double?
+        let edit: Editable?
     }
 
-    init(_ api: HTTPAPI) async {
+    init(_ api: HTTPAPI, role: Viewers.Role = .viewer) async {
+        access = role.rawValue
         name = api.name
         camera = api.camera != nil
-        let last = await api.monitor.lastReportAt
-        lastReport = last.map { Int($0.timeIntervalSince1970) }
-        online = last.map { (-5..<120).contains(Date.now.timeIntervalSince($0)) } ?? false
-        guard online, let p = await api.monitor.snapshot else { printer = nil; supply = nil; return }
+        let report = await api.monitor.report
+        lastReport = report.last.map { Int($0.timeIntervalSince1970) }
+        online = report.recent(at:.now,within:120)
+        fresh = report.recent(at:.now,within:12)
+        alerts = report.alerts
+        guard online, let p = report.printer else { printer = nil; supply = nil; editor = nil; return }
         supply = p.isPrinting ? await api.filament?.supply : nil
         let inventory = await api.filament?.view
+        let edit = role == .editor && fresh
+        let profiles = edit && api.commandsEnabled && [.idle,.finish].contains(p.gcodeState)
+            ? MaterialProfile.all.filter(\.selectable).map { Profile(code:$0.id,name:$0.name) } : []
+        editor = edit ? Editor(version:report.version,controls:api.commandsEnabled,light:p.chamberLightOn,
+                               revision:inventory?.revision,replacement:inventory?.replacement,profiles:profiles) : nil
         let pickedUp = p.gcodeState == .finish ? await api.filament?.collected(p) == true : false
         let idle = pickedUp || p.gcodeState == .idle
         let active = p.activeExtruder?.source
@@ -66,12 +105,19 @@ struct ViewerStatus: Encodable {
             let bays = unit.trays.map { tray in
                 let roll = inventory?.rolls[Filament.key(unit.id, tray.id)].flatMap { $0.matches(tray) ? $0 : nil }
                 let label = roll?.name ?? tray.variant.map { "\($0.color) \($0.material)" } ?? tray.profileName
+                let options: Editable?
+                if edit, let inventory, tray.canConfigure {
+                    let matches = inventory.stored.filter { $0.matches(tray) && $0.grams > 0 }
+                    options = Editable(track:inventory.trackingReady && tray.type != nil && tray.color != nil,
+                                       name:roll?.name,capacity:roll?.capacity,profile:tray.profileID,
+                                       stored:matches.map { Saved(id:$0.id,name:$0.name,grams:$0.grams) })
+                } else { options = nil }
                 return Spool(slot: tray.id + 1, empty: tray.isEmpty,
                     loaded: !tray.isEmpty && active == TraySlot(ams: unit.id, tray: tray.id),
                     material: tray.type, detail: tray.isEmpty ? nil : label, color: tray.color,
-                    percent: tray.remainPercent ?? roll?.percent, estimate: roll != nil, grams: roll?.grams)
+                    percent: tray.remainPercent ?? roll?.percent, estimate: roll != nil, grams: roll?.grams, edit:options)
             }
-            return Unit(name: api.unitNames[String(unit.id)] ?? unit.displayName, single: unit.kind == .ht, humidity: unit.humidityPercent,
+            return Unit(name: api.unitNames[String(unit.id)] ?? unit.displayName, single: unit.kind == .ht, number:edit ? unit.id : nil, humidity: unit.humidityPercent,
                         temperature: unit.temperature, drying: unit.drying, trays: bays)
         }
         let warning = p.printError.map { $0.text ?? "Printer error \($0.id)" }

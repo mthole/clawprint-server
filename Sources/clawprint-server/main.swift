@@ -189,7 +189,8 @@ await withTaskGroup(of: Void.self) { group in
         while !Task.isCancelled {
             if let p = await monitor.snapshot, let last = await monitor.lastReportAt, Date.now.timeIntervalSince(last) < 15 {
                 do {
-                    let changes = try await filament.observe(p)
+                    let recent = (try? await log.recent()) ?? []
+                    let changes = try await filament.observe(p,events:recent)
                     if let alert = changes.alert { await monitor.reportShortage(alert) }
                     for unit in changes.confirmed { relay?.submit(.drying); await pushes?.dryerConfirmed(unit) }
                     for command in changes.commands where controls {

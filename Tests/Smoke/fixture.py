@@ -77,8 +77,16 @@ async def mqtt(reader, writer):
             elif kind == 14:
                 return
             elif kind == 3 and b"pushall" not in data:
-                print("Unexpected MQTT command", flush=True)
-                return
+                if os.getenv("SIMULATE_CONTROLS") != "1":
+                    print("Unexpected MQTT command", flush=True)
+                    return
+                offset = 2 + int.from_bytes(data[:2], "big")
+                payload = json.loads(data[offset:])
+                action = payload.get("print", payload.get("system", {}))
+                assert action["command"] in ("pause", "resume", "stop", "ledctrl",
+                                              "ams_filament_drying", "ams_filament_setting")
+                with open("/tmp/test-commands.jsonl", "a") as file:
+                    file.write(json.dumps(action)+"\n")
             await writer.drain()
     except (asyncio.IncompleteReadError, ConnectionError):
         pass

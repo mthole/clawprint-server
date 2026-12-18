@@ -32,9 +32,15 @@ The check should confirm HTTPS, show how many AMS units reported, and receive a 
 
 ## Web dashboard
 
-Run `./clawprint web` in the installer folder. Open the printed HTTPS address and compare the server’s SHA-256 fingerprint with the certificate shown by your browser before proceeding through a local certificate warning. Stop if you can’t verify it. Enter the code on that page within five minutes. A new code replaces the previous unused one.
+Run `./clawprint web` in the installer folder. Open the printed HTTPS address and compare the server’s SHA-256 fingerprint with the certificate shown by your browser before proceeding through a local certificate warning. Stop if you can’t verify it. Enter the code on that page within five minutes. A new code replaces the previous unused one for the same role.
 
-The read-only dashboard shows the camera, current print, temperatures and AMS trays. Tap a spool for details. If live video stops, the dashboard tries to show dated snapshots while it reconnects. Close the tab or sign out when you’re done. Each browser session lasts up to 30 days and is independent of the iPhone app.
+The default **View only** dashboard shows the camera, current print, temperatures and AMS trays. Tap a spool for details. If live video stops, the dashboard tries to show dated snapshots while it reconnects. Close the tab or sign out when you’re done. Each browser session lasts up to 30 days and is independent of the iPhone app.
+
+For your own trusted computer, run `./clawprint web --edit`. Choose **Editor** at sign-in or select **View only** in the dashboard header and enter the new code. A code works only for the selected role. An editor can update local inventory and dismiss or restore active printer warnings in Clawprint. Dismissal is shared across clients. You can still see what the printer reports, and a warning that clears and returns appears again. Blocking conditions stay visible.
+
+[Enable printer controls](#options-after-the-test) to let editors control the print, drying and chamber light or assign a supported profile and color to an idle untagged tray. Check the confirmation before sending any change. A sent command can take time to appear. Check the printer before trying again.
+
+Use `./clawprint viewers` to list sessions and `./clawprint viewers revoke ID` to disconnect one. Sign out on shared machines.
 
 ## Camera startup
 
@@ -73,7 +79,7 @@ If scanning is awkward, maximize Terminal before running the command again. An 8
 4. Quit and reopen Clawprint. It should reconnect without another scan.
 5. Optionally run `./clawprint stop`, then `./clawprint start`. Your pairing and inventory should survive.
 
-The default is read-only **for the printer**. Paired phones can still see the camera, history and inventory and edit manual balances. There is no need to start a print, send a command, or heat a spool to test it. Print history is available in the app.
+The default is read-only **for the printer**. Paired phones and editor browsers can still see the camera and edit manual balances. There is no need to start a print, send a command, or heat a spool to test it. Print history is available in the app.
 
 ## Notifications
 
@@ -96,11 +102,19 @@ Run `./clawprint devices` to list device IDs and pairing dates in UTC. Generate 
 
 For pause, stop and AMS control, the H2C normally needs **LAN Only → Developer Mode** in addition to the Clawprint controls setting. This relaxes [Bambu’s authorization checks](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) for local software. Use only on a trusted network. Optional file access can also depend on firmware permissions. Editing a local balance, viewing history and receiving alerts require no printer control privileges.
 
-- `./clawprint controls on` allows **every paired phone** to send supported printer commands. Review `./clawprint devices` first. To block them, run `./clawprint controls off`.
+- `./clawprint controls on` allows **every paired phone and editor browser** to send supported printer commands. Review `./clawprint devices` and `./clawprint viewers` first. To block them, run `./clawprint controls off`.
 - Automatic drying starts disabled. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
-- To track a roll that lacks a printer estimate, tap it and enter the original net weight and current balance. For optional print file estimates, run `./clawprint usage on`, then enable deductions in **Filament & drying**. TCP 990 and passive FTPS data connections must work from the Docker host. A shortage check needs a matching slice, plate and tray mapping. A deduction also needs a successful finish and an unchanged roll. For [internal storage](#prints-on-internal-storage) you can supply an estimate from Studio. Missing or ambiguous usage is held for review. This feature is experimental. Compare estimated usage with the slicer before relying on it. Choose one inventory system for deductions.
+- To track a roll that lacks a printer estimate, tap it and enter the original net weight and current balance. For optional print file estimates, run `./clawprint usage on`, then enable deductions in **Filament & drying**. TCP 990 and passive FTPS data connections must work from the Docker host. A shortage check needs a matching slice, plate and tray mapping. A deduction also needs a successful finish and an unchanged roll or a [confirmed replacement](#after-a-runout). For [internal storage](#prints-on-internal-storage) you can supply an estimate from Studio. Missing or ambiguous usage is held for review. This feature is experimental. Compare estimated usage with the slicer before relying on it. Choose one inventory system for deductions.
 
 Changing server options restarts the relay briefly. Do this between jobs. These commands never intentionally stop a print.
+
+## After a runout
+
+1. Replace the roll at the printer and check that the intended tray has resumed feeding. Keep the replacement’s net filament weight when loaded, excluding the spool.
+2. In an editor browser or Clawprint 0.2 build 6 or later, tap the affected spool. Choose the new roll or open its saved balance. Select **When loaded** with the reported layer if the weight predates extrusion from the new roll. Review the estimated deduction before confirming. This records the previous roll as empty.
+3. If you already adjusted the balance to include the entire job, choose the adjusted option instead. A partial, current weight and a weight at loading are different. If you only have a partial weight, weigh again at the end and record it then.
+
+The split requires usage estimates and deductions, one verified manual roll and one identifiable runout in a single-filament job. It uses the midpoint of the runout layer in Studio’s extrusion data. Extra purge material and the exact position within the layer are unknown. The new balance stays at the loaded amount until a successful finish. A missing estimate, another swap, an ambiguous job or a canceled print can require manual review.
 
 ## Prints on internal storage
 
@@ -125,12 +139,12 @@ Leave that terminal open. The helper checks new local Studio slices, waits for a
 Once the print has started, run this on the computer with the original sliced file. This example assumes you extracted the installer under your Linux home directory.
 
 ```sh
-python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.4.0 && ./clawprint import-slice'
+python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.5.0 && ./clawprint import-slice'
 ```
 
 On a Mac you can omit the filename to try Studio’s open session. For a local slice on the server, use `python3 scripts/studio.py /path/to/plate.gcode.3mf | ./clawprint import-slice` in the installer folder.
 
-The helper sends a job-title hash, file timestamp, plate and layer numbers, total weight and per-filament weights. It sends no model geometry, paths or G-code. Keep clocks synchronized. The matching file must be from within 30 minutes before the server observed the print or two minutes after. Copying a file can change its timestamp.
+The helper sends a job-title hash, file timestamp, plate and layer numbers, total weight, per-filament weights and, when available, cumulative grams by layer. It sends no model geometry, paths or G-code. Keep clocks synchronized. The matching file must be from within 30 minutes before the server observed the print or two minutes after. Copying a file can change its timestamp.
 
 Look for confirmation in the terminal and check the web dashboard. If the job, selected plate, layer count, weights or tray mapping cannot be verified, leave the balance for manual review. A mismatch cannot overwrite an existing estimate. Slicer weights are estimates. Confirm the actual amount before relying on a low roll.
 

@@ -1,3 +1,4 @@
+import BambuKit
 import Foundation
 import Hummingbird
 import NIOCore
@@ -33,7 +34,7 @@ extension HTTPAPI {
         // Only the small set of bundled files is addressable. No paths come from a request.
         if let webDirectory {
             let assets = [("index.html","text/html; charset=utf-8"),("monitor.css","text/css"),
-                          ("monitor.js","text/javascript"),("hls.light.min.js","text/javascript"),
+                          ("monitor.js","text/javascript"),("editor.js","text/javascript"),("hls.light.min.js","text/javascript"),
                           ("apple-touch-icon.png","image/png"),("favicon.ico","image/vnd.microsoft.icon")]
             for (file, type) in assets {
                 guard let data = try? Data(contentsOf: webDirectory.appendingPathComponent(file)) else { continue }
@@ -54,10 +55,12 @@ extension HTTPAPI {
         router.post("watch/login") { request, _ in
             guard api.isViewerTransport(request), Self.sameOrigin(request) else { return Response(status: .forbidden) }
             guard let bytes = try? await request.body.collect(upTo: 256),
-                  let code = try? JSONDecoder().decode([String:String].self, from: Data(bytes.readableBytesView))["code"],
-                  let token = try await viewers.redeem(code) else {
+                  let input = try? JSONDecoder().decode([String:String].self, from: Data(bytes.readableBytesView)),
+                  let code = input["code"], let role = Viewers.Role(rawValue:input["role"] ?? "viewer"),
+                  let token = try await viewers.redeem(code,role:role) else {
                 return Response(status: .unauthorized, headers: [.cacheControl: "no-store"])
             }
+            try await viewers.signOut(Self.webToken(request))
             return Self.sessionResponse(token)
         }
         router.post("watch/logout") { request, _ in
@@ -66,13 +69,48 @@ extension HTTPAPI {
             return Self.sessionResponse(nil)
         }
         router.get("watch/status") { request, _ in
-            guard api.isViewerTransport(request), await viewers.allowsWeb(Self.webToken(request)) else {
+            guard api.isViewerTransport(request), let role = await viewers.role(Self.webToken(request)) else {
                 return Response(status: .unauthorized, headers: [.cacheControl: "no-store"])
             }
-            let status = await ViewerStatus(api)
+            let status = await ViewerStatus(api,role:role)
             let data = try JSONEncoder().encode(status)
             return Response(status: .ok, headers: [.contentType: "application/json", .cacheControl: "no-store"],
                             body: .init(byteBuffer: ByteBuffer(bytes: data)))
+        }
+        router.post("watch/edit/:step") { request, context in
+            let token = Self.webToken(request)
+            guard api.isViewerTransport(request), Self.sameOrigin(request),
+                  request.headers[.init("X-Clawprint-Editor")!] == "1",
+                  await viewers.role(token) == .editor else { return Response(status:.forbidden) }
+            guard let bytes = try? await request.body.collect(upTo:4096) else { return Response(status:.badRequest) }
+            let data = Data(bytes.readableBytesView)
+            do {
+                switch try context.parameters.require("step") {
+                case "prepare":
+                    let action = try JSONDecoder().decode(EditorAction.self,from:data)
+                    let plan = try await action.plan(api)
+                    return try json(await viewers.preview(token,action:action,prompt:plan.prompt))
+                case "confirm":
+                    let input = try JSONDecoder().decode([String:UUID].self,from:data)
+                    guard input.count == 1, let id = input["id"] else { return Response(status:.badRequest) }
+                    let (action,prompt) = try await viewers.take(token,id:id)
+                    let sent = try await api.applyEditor(action,checked:prompt)
+                    return try json(["sent":sent],status:sent ? .accepted : .ok)
+                case "alerts":
+                    let change = try JSONDecoder().decode(ClawprintAPI.AlertChange.self,from:data)
+                    try await api.monitor.setAlert(change)
+                    return Response(status:.noContent)
+                default: return Response(status:.notFound)
+                }
+            } catch is DecodingError {
+                return try json(ClawprintAPI.Problem(error:"Check the values and try again."),status:.badRequest)
+            } catch let error as PrinterCommand.ValidationError {
+                return try json(ClawprintAPI.Problem(error:error.description),status:.badRequest)
+            } catch let error as InventoryConflict {
+                return try json(ClawprintAPI.Problem(error:error.description),status:.conflict)
+            } catch {
+                return try json(ClawprintAPI.Problem(error:"Couldn’t verify the change. Check the printer before trying again."),status:.serviceUnavailable)
+            }
         }
         router.get("watch/camera/**") { request, context in
             guard api.isViewerTransport(request), await viewers.allowsWeb(Self.webToken(request)) else {

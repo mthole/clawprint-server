@@ -5,6 +5,42 @@ import Foundation
 /// A fresh lookup on every request makes removal effective for the next HLS segment.
 public actor Viewers {
     public static let lifetime = 30 * 86400
+    enum Role: String, Sendable {
+        case viewer, editor
+        var invitation: String { self == .editor ? "edit-invite-" : "invite-" }
+        var session: String { self == .editor ? "editor-" : "web-" }
+    }
+    struct Ticket: Encodable {
+        let id: UUID
+        let prompt: EditorAction.Prompt
+    }
+    private struct Pending {
+        let ticket: Ticket
+        let action: EditorAction
+        let created: Date
+    }
+    private var pending: [String:Pending] = [:]
+
+    /// One 45-second confirmation per editor. Neither a preview nor a replay
+    /// can execute a command, even after a role change or server restart.
+    func preview(_ token: String, action: EditorAction, prompt: EditorAction.Prompt, at now: Date = .now) throws -> Ticket {
+        guard role(token,at:now) == .editor else { throw InventoryConflict("Editor access expired.") }
+        pending = pending.filter { (0..<45).contains(now.timeIntervalSince($0.value.created)) }
+        let ticket = Ticket(id:UUID(),prompt:prompt)
+        pending[Pairing.digest(token)] = Pending(ticket:ticket,action:action,created:now)
+        return ticket
+    }
+
+    func take(_ token: String, id: UUID, at now: Date = .now) throws -> (EditorAction, EditorAction.Prompt) {
+        let key = Pairing.digest(token)
+        guard role(token,at:now) == .editor, let p = pending[key], p.ticket.id == id,
+              (0..<45).contains(now.timeIntervalSince(p.created)) else {
+            throw InventoryConflict("Confirmation expired. Check the current status and try again.")
+        }
+        pending[key] = nil
+        return (p.action,p.ticket.prompt)
+    }
+
     private let folder: URL
     nonisolated let instanceID: String
 
@@ -29,28 +65,42 @@ public actor Viewers {
     }
 
     /// The operator generates 12 random base-32 characters (60 bits) for one login.
-    func redeem(_ input: String, at now: Date = .now) throws -> String? {
+    func redeem(_ input: String, role: Role = .viewer, at now: Date = .now) throws -> String? {
         guard input.utf8.count <= 32, input.utf8.allSatisfy({ $0 < 128 }) else { return nil }
         let code = input.uppercased().filter { $0 != "-" && $0 != " " }
         guard code.count == 12, code.allSatisfy({ "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains($0) }) else { return nil }
-        let invite = folder.appendingPathComponent("invite-" + Pairing.digest(code))
+        let invite = folder.appendingPathComponent(role.invitation + Pairing.digest(code))
         guard validUntil(invite, at: now, limit: 301) else { return nil }
         try FileManager.default.removeItem(at: invite)
         let token = SymmetricKey(size: .bits256).withUnsafeBytes { $0.map { String(format: "%02x", $0) }.joined() }
-        let record = folder.appendingPathComponent("web-" + Pairing.digest(token))
+        let record = folder.appendingPathComponent(role.session + Pairing.digest(token))
         try Data(String(Int(now.timeIntervalSince1970) + Self.lifetime).utf8).write(to: record, options: .atomic)
         return token
     }
 
     func allowsWeb(_ token: String, at now: Date = .now) -> Bool {
-        guard Pairing.valid(token) else { return false }
-        return validUntil(folder.appendingPathComponent("web-" + Pairing.digest(token)), at: now, limit: Self.lifetime)
+        role(token,at:now) != nil
+    }
+
+    func role(_ token: String, at now: Date = .now) -> Role? {
+        guard Pairing.valid(token) else { return nil }
+        let digest = Pairing.digest(token)
+        for role in [Role.viewer, .editor] {
+            if validUntil(folder.appendingPathComponent(role.session + digest), at:now, limit:Self.lifetime) {
+                return role
+            }
+        }
+        return nil
     }
 
     func signOut(_ token: String) throws {
         guard Pairing.valid(token) else { return }
-        let file = folder.appendingPathComponent("web-" + Pairing.digest(token))
-        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        let digest = Pairing.digest(token)
+        pending[digest] = nil
+        for role in [Role.viewer,.editor] {
+            let file = folder.appendingPathComponent(role.session + digest)
+            if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
+        }
     }
 
     func allowsHomeAssistant(_ authorization: String) -> Bool {

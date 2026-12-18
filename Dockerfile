@@ -26,11 +26,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* && install -d -m 700 -o 1000 -g 1000 /data /printer && touch /data/.initialized /printer/.initialized
 COPY --from=build /out/ /app/
 COPY --chmod=755 packaging/entrypoint /app/entrypoint
-COPY packaging/*.py /app/
-COPY LICENSE /app/
+COPY --chmod=644 packaging/*.py /app/
+COPY --chmod=644 LICENSE /app/
 COPY --from=hls /package/LICENSE /app/licenses/hls.js/LICENSE
 COPY --from=hls /package/dist/hls.light.min.js /app/web/hls.light.min.js
-COPY Web/index.html Web/monitor.css Web/monitor.js Web/apple-touch-icon.png Web/favicon.ico /app/web/
+COPY --chmod=644 Web/index.html Web/monitor.css Web/monitor.js Web/editor.js Web/apple-touch-icon.png Web/favicon.ico /app/web/
 USER 1000:1000
 ENV CLAWPRINT_DATA=/data PORT=8443 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8443

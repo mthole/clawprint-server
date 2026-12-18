@@ -20,6 +20,7 @@ struct FilamentSource: Codable, Sendable {
     var dryingFree: Bool
     var total: Double
     var pickedUp: Bool? = nil
+    var layerGrams: [String:[Double]]? = nil
 
     func collected(_ p: PrinterSnapshot, at now: Int) -> Bool {
         isFresh(now) && pickedUp == true && start > 0 && phase == "finish" &&

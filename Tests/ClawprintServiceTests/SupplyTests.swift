@@ -56,6 +56,37 @@ struct SupplyTests {
         #expect(b.local?.supply?.bays.first?.available == 90)
     }
 
+    @Test func trayEmptiesBeforePurgeAndPauseNeedsOneReviewEvenAfterRestart() throws {
+        var (b, p) = make()
+        let original = try #require(b.ui.rolls["0:0"])
+        func accept(_ time: Int) {
+            let source = b.standalone(p,now:time,controls:true,usage:true,result:nil)
+            _ = b.observe(p,source,time)
+        }
+        accept(100)
+        p.ams[0].trays[0].occupied = false
+        accept(102)
+        #expect(b.ui.stored.first?.id == original.id)
+        p.hms = [.init(attr:0x0700_2000,code:0x0003_0001)]
+        accept(479)
+        p.hms = []
+        accept(483)
+        b = try JSONDecoder().decode(FilamentBook.self, from:JSONEncoder().encode(b))
+        p.gcodeState = .pause
+        p.printError = .init(code:0x0700_8011)
+        accept(505)
+        #expect(b.ui.history.filter { $0.review && $0.note.contains("review the split") }.count == 1)
+        #expect(b.ui.stored.filter { $0.id == original.id }.count == 1)
+        #expect(b.run?.uncertain == ["0:0"])
+        p.ams[0].trays[0].occupied = true
+        b.ui.rolls["0:0"] = .init(name:"Replacement",type:"PLA",color:"001122FF",capacity:1000,grams:1000)
+        p.gcodeState = .running
+        p.printError = nil
+        accept(515)
+        #expect(b.ui.rolls["0:0"]?.grams == 1000)
+        #expect(b.ui.rolls["0:0"]?.id != original.id)
+    }
+
     @Test func confirmedRunoutProtectsSameColorReplacement() throws {
         var (b,p) = make()
         let source = b.standalone(p,now:100,controls:true,usage:true,result:nil)

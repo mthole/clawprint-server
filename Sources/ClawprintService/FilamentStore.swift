@@ -35,7 +35,11 @@ extension FilamentBook {
         case .deduct:
             guard let on = e.enabled else { throw InventoryConflict("Select a tracking mode.") }
             ui.deduct = on
-            if !on { run?.uncertain.formUnion(ui.rolls.keys) }
+            if !on {
+                run?.uncertain.formUnion(ui.rolls.keys)
+                run?.split = nil
+                run?.splitInvalid = true
+            }
             log(on ? "Print deductions enabled" : "Print deductions paused")
         case .drying:
             guard let on = e.enabled, let limit = e.threshold, (10...60).contains(limit), let units = e.units,
@@ -83,6 +87,7 @@ extension FilamentBook {
                 log("\(name) · \(Int(grams.rounded())) g left", roll:id, delta:grams - before)
             }
             run?.uncertain.insert(key)
+            try applyBalance(e,key:key,printer:p)
         }
     }
 }
@@ -185,6 +190,10 @@ public actor FilamentStore {
 
     public var view: Filament {
         var v = book.ui
+        if let s = book.run?.split, book.local?.changed == false, book.local?.finished == false, v.deduct {
+            v.replacement = .init(bay:s.bay,layer:s.layer,remaining:s.remaining,
+                                  applied:s.replacement != nil && s.replacement == v.rolls[s.bay]?.id)
+        }
         v.history = v.history.enumerated().compactMap { $0.offset < 40 || $0.element.review ? $0.element : nil }
         return v
     }
@@ -194,7 +203,8 @@ public actor FilamentStore {
         book = next
     }
 
-    func beginMaterial(_ change: MaterialChange) throws {
+    func beginMaterial(_ change: MaterialChange, revision: Int? = nil) throws {
+        if let revision, revision != book.ui.revision { throw InventoryConflict("Reopen the spool. Its details changed.") }
         let now = Int(Date.now.timeIntervalSince1970)
         guard (book.pendingMaterial?.expires ?? 0) < now else { throw InventoryConflict("Waiting for a previous printer update.") }
         var next = book
@@ -219,7 +229,7 @@ public actor FilamentStore {
         try commit(next)
     }
 
-    public func observe(_ p: PrinterSnapshot, at date: Date = .now) throws -> (commands: [PrinterCommand], confirmed: [String], alert: PrinterEvent?) {
+    public func observe(_ p: PrinterSnapshot, at date: Date = .now, events: [PrinterEvent] = []) throws -> (commands: [PrinterCommand], confirmed: [String], alert: PrinterEvent?) {
         let now = Int(date.timeIntervalSince1970)
         var next = book
         let source: FilamentSource?
@@ -238,6 +248,7 @@ public actor FilamentStore {
         latest = source
         next.lastSample = sample
         let confirmed = p.ams.filter { $0.drying != nil && book.cycles[String($0.id)]?.pending != nil }.map(\.displayName)
+        if standalone { next.observeReplacement(p,source:source,events:events) }
         let commands = next.observe(p,source,now)
         let alert = standalone ? next.checkSupply(p,source) : nil
         // Avoid a write on every poll solely for the clock.

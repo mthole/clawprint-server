@@ -119,15 +119,16 @@ public struct HTTPAPI: Sendable {
         v1.get("state") { request, _ in
             let token = String((request.headers[.authorization] ?? "").dropFirst(7))
             let key = Pairing.digest("clawprint-camera:" + token).prefix(32)
-            let last = await api.monitor.lastReportAt
+            let report = await api.monitor.report
             var status = ClawprintAPI.Status(
-                printer: await api.monitor.snapshot,
-                online: last.map { Date().timeIntervalSince($0) < 120 } ?? false,
-                lastReportAt: last,
+                printer: report.printer,
+                online: report.recent(at:.now,within:120),
+                lastReportAt: report.last,
                 cameraPath: "/camera/\(key)/stream.m3u8",
                 framePath: "/camera/\(key)/frame.jpeg"
             )
             status.printerName = api.name
+            status.printerAlerts = report.alerts
             status.printer?.cameraURL = nil
             status.printer?.jobFile = nil
             var features = ["inventory"]
@@ -154,6 +155,18 @@ public struct HTTPAPI: Sendable {
                 status.pickedUp = await api.filament?.collected(snapshot)
             }
             return try json(status)
+        }
+
+        v1.post("alerts") { request, _ in
+            guard let change = try? ClawprintAPI.decoder.decode(ClawprintAPI.AlertChange.self, from: try await body(request)) else {
+                return try json(ClawprintAPI.Problem(error:"Invalid alert."),status:.badRequest)
+            }
+            do {
+                try await api.monitor.setAlert(change)
+                return Response(status:.noContent)
+            } catch let error as InventoryConflict {
+                return try json(ClawprintAPI.Problem(error:error.description),status:.conflict)
+            }
         }
 
         v1.post("filament") { request, _ in
@@ -321,7 +334,7 @@ private func body(_ request: Request) async throws -> Data {
     Data(try await request.body.collect(upTo: 64 * 1024).readableBytesView)
 }
 
-private func json<T: Encodable>(_ value: T, status: HTTPResponse.Status = .ok) throws -> Response {
+func json<T: Encodable>(_ value: T, status: HTTPResponse.Status = .ok) throws -> Response {
     let data = try ClawprintAPI.encoder.encode(value)
     return Response(status: status, headers: [.contentType: "application/json", .cacheControl: "no-store"], body: .init(byteBuffer: ByteBuffer(bytes: data)))
 }

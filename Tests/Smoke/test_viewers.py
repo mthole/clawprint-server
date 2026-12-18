@@ -67,6 +67,18 @@ def check():
     assert data["printer"]["job"]=="Window planter"
     assert [len(u["trays"]) for u in data["printer"]["units"]] == [4,1]
     assert not any(k in str(data) for k in ["cameraPath","taskID","jobFile","accessCode","activityChannel"])
+    edit_code = operator("web","--edit","--code").decode()
+    editor_cookie = fetch("/watch/login",login,204,{"role":"editor","code":edit_code})[1].getheader("Set-Cookie")
+    editor = {"Cookie":editor_cookie.split(";")[0]}
+    details = json.loads(fetch("/watch/status",editor)[0])
+    assert details["access"] == "editor" and not details["editor"]["controls"]
+    proposal = {k: details["editor"][k] for k in ("version","revision")}
+    reason = fetch("/watch/edit/prepare",{**login,**editor,"X-Clawprint-Editor":"1"},409,
+                   {**proposal,"operation":"pause"})[0]
+    assert b"controls are disabled" in reason
+    fetch("/watch/logout",dict(login,**editor),204,{})
+    fetch("/watch/status",editor,401)
+    print("PASS • pairing an editor preserves the server’s printer control opt-in", flush=True)
     password = operator("camera","lab","--password").decode()
     assert len(password)==64 and password not in operator("viewers").decode()
     camera = {"Authorization":"Basic "+base64.b64encode(("lab:"+password).encode()).decode()}

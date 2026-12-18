@@ -77,6 +77,10 @@ extension FilamentBook {
         guard !manual.isEmpty else { return }
         now = timestamp
         run?.uncertain.formUnion(manual)
+        // Tray removal, the purge and the pause may be minutes apart, with
+        // intervening reports clearing the error. One split review covers the job.
+        guard job.runoutReviewLogged != true else { return }
+        run?.runoutReviewLogged = true
         guard mapped.count == 1, !slots.contains(nil), !session.changed,
               let key = manual.first, let roll = ui.rolls[key],
               roll.id == job.rolls[key], !job.uncertain.contains(key) else {

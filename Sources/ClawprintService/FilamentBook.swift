@@ -8,6 +8,10 @@ struct FilamentBook: Codable, Equatable, Sendable {
         var task: String?
         var rolls: [String: String]
         var uncertain = Set<String>()
+        // Optional so ledgers saved before runout reviews still decode.
+        var runoutReviewLogged: Bool?
+        var split: Split?
+        var splitInvalid: Bool?
         var finishedAt: Int?
     }
     struct Cycle: Codable, Equatable {
@@ -48,6 +52,13 @@ struct FilamentBook: Codable, Equatable, Sendable {
     mutating func unload(_ key: String, review: Bool = false) {
         guard let roll = ui.rolls.removeValue(forKey: key) else { return }
         run?.uncertain.insert(key)
+        // The replacement for a recorded pause cannot be transferred again.
+        // Even a same-colour refill must be reconciled separately.
+        if let split = run?.split, split.bay == key, split.replacement == roll.id {
+            run?.split = nil
+            run?.splitInvalid = true
+            log("Replacement changed again · check usage after printing", roll:roll.id, review:true)
+        }
         ui.stored.insert(roll, at: 0)
         log("\(roll.name) moved to storage", roll: roll.id, review: review)
     }
@@ -173,12 +184,18 @@ struct FilamentBook: Codable, Equatable, Sendable {
         for (key, used) in s.grams where used > 0 {
             guard let t = p.bays[key] else { review = true; continue }
             if t.remainPercent != nil && job.rolls[key] == nil { continue }
-            guard var roll = ui.rolls[key], job.rolls[key] == roll.id, !job.uncertain.contains(key),
-                  roll.matches(t), s.matches(key, t) else { review = true; continue }
-            let debit = min(used, roll.grams)
+            guard var roll = ui.rolls[key], roll.matches(t), s.matches(key,t) else { review = true; continue }
+            let split = replacementDebit(job, key:key, roll:roll, source:s)
+            guard split != nil || (job.rolls[key] == roll.id && !job.uncertain.contains(key)) else {
+                review = true
+                continue
+            }
+            let due = split ?? used
+            let debit = min(due, roll.grams)
             roll.grams -= debit
             ui.rolls[key] = roll
-            log("\(job.name) · \(roll.name)", roll: roll.id, delta: -debit, review: debit < used)
+            let note = split == nil ? "" : " · estimated from layer \(job.split?.layer ?? 0)"
+            log("\(job.name) · \(roll.name)\(note)", roll: roll.id, delta: -debit, review: debit < due)
             changed = true
         }
         settle(job, review ? "Check changed or unassigned roll" : changed ? nil : "Printer-reported rolls only", review: review, usage:s.grams)
