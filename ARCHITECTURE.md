@@ -69,3 +69,13 @@ The wire name `firstLayerDone` is unchanged. The first-layer prompt needs live r
 The stable Compose project name is `clawprint`. Keep the same Docker host, project name, volumes and hidden `.env` when updating. Record customizations, stop the previous release, back up the volumes privately, and copy the new installer files alongside the existing `.env`. Start the new version and verify with `./clawprint doctor --camera`. Avoid two active relays for one printer. Keep the previous installer and volume backups until verified.
 
 To inspect an existing inventory in isolation, use the image’s `check-data` command with the data volume mounted **read-only** at `/data` and Docker networking disabled. It validates inventory and notification state and reports aggregate counts. It cannot verify camera, push delivery or the actual printer. Never publish a volume backup.
+
+## Verifying the Studio helper
+
+The installer ships the tracked `scripts/studio.py` as a standalone file. The Docker build copies the same file beside the accounting worker in `/app`. Both paths call the same layer parser. The release script reads an allowlist of ordinary files and creates only one generated entry, `SHA256SUMS`.
+
+Run `python3 -B Tests/Smoke/test_release.py` to check the archive contents, reproducibility and standalone helper without Docker. For checkout-only work on `packaging/usage.py`, include `scripts` on the module path. This checks the shared parser without starting the worker or contacting a printer.
+
+```sh
+PYTHONPATH=packaging:scripts python3 -B -c 'import studio, usage; assert usage.cumulative is studio.cumulative'
+```

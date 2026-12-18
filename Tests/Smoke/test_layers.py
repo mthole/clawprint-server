@@ -7,8 +7,9 @@ import tempfile
 import unittest
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packaging"))
-import layers
+repo = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(repo / "packaging"), str(repo / "scripts")]
+import studio
 import usage
 
 
@@ -28,10 +29,10 @@ G1 E30
 
 class LayerTests(unittest.TestCase):
     def test_net_path_per_layer(self):
-        self.assertEqual(layers._read(BytesIO(GCODE), 3, 1, 50), [0, 29, 35, 50])
+        self.assertEqual(studio._read_extrusion(BytesIO(GCODE), 3, 1, 50), [0, 29, 35, 50])
         for a, b in [(b"M83", b"M82"), (b"E30", b"E300"), (b"T0", b"T1"),
                      (b"2/3", b"3/3"), (b"1/3", b"1/5"), (b"E10", b"Ebad")]:
-            self.assertIsNone(layers._read(BytesIO(GCODE.replace(a, b)), 3, 1, 50))
+            self.assertIsNone(studio._read_extrusion(BytesIO(GCODE.replace(a, b)), 3, 1, 50))
 
     def test_enrichment_never_changes_verified_totals(self):
         q = dict(job="Box", start=100, plate=1, layers=3, slots=["128:0"])

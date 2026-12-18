@@ -22,7 +22,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
-from layers import cumulative
+from studio import cumulative
 
 MAX_MODEL = 64 * 1024 * 1024
 MAX_XML = 1024 * 1024

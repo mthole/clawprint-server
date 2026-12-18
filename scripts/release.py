@@ -46,17 +46,13 @@ def checksum(file):
 
 def build():
     images = [check_image(cpu) for cpu in ("amd64", "arm64")]
-    members = {name: (ROOT / name).read_bytes() for name in FILES}
-    # Keep the installer’s Studio helper a single portable file. The container
-    # imports the same parser directly, so its layer math cannot drift.
-    imports = (b'sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))\n'
-               b'from layers import cumulative\n')
-    helper = members["scripts/studio.py"]
-    if helper.count(imports) != 1:
-        raise ValueError("Expected one layer parser import in the Studio helper")
-    helper = helper.replace(imports, (ROOT / "packaging/layers.py").read_bytes())
-    compile(helper, "studio.py", "exec")
-    members["scripts/studio.py"] = helper
+    # Ship reviewed sources unchanged. Only the checksum file is generated.
+    members = {}
+    for name in FILES:
+        path = ROOT / name
+        if path.is_symlink() or not path.is_file() or path.resolve() != path:
+            raise ValueError(f"Expected an ordinary release file: {name}")
+        members[name] = path.read_bytes()
     members["SHA256SUMS"] = "".join(map(checksum, images)).encode()
     tar_path = DIST / (NAME + ".tar.gz")
     with tar_path.open("wb") as f, gzip.GzipFile(fileobj=f, mode="wb", mtime=0, filename="") as gz:

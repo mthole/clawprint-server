@@ -8,7 +8,8 @@ from unittest.mock import patch
 import warnings
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packaging"))
+repo = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(repo / "packaging"), str(repo / "scripts")]
 import usage
 
 REQUEST = dict(start=1735689600, task="42", job="Planter", plate=2, slots=["0:2", None, "128:0", "0:2"])
