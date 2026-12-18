@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* && install -d -m 700 -o 1000 -g 1000 /data /printer && touch /data/.initialized /printer/.initialized
 COPY --from=build /out/ /app/
 COPY --chmod=755 packaging/entrypoint /app/entrypoint
-COPY --chmod=644 packaging/*.py /app/
+COPY --chmod=644 packaging/*.py scripts/studio.py /app/
 COPY --chmod=644 LICENSE /app/
 COPY --from=hls /package/LICENSE /app/licenses/hls.js/LICENSE
 COPY --from=hls /package/dist/hls.light.min.js /app/web/hls.light.min.js
