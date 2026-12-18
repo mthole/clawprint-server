@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -91,10 +92,107 @@ def studio_files():
             if p.is_file() and not p.is_symlink() and time.time() - p.stat().st_mtime < 86400]
 
 
+def ssh_command(host, container):
+    """Use an existing, verified SSH connection. Estimates go on stdin."""
+    name = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}"
+    require(re.fullmatch(fr"(?:{name}@)?{name}", host) and re.fullmatch(name, container))
+    return ["ssh", "-T", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=6", host, "docker", "exec", "-i", container,
+            "/app/entrypoint", "usage"]
+
+
+def submit(command, proofs):
+    encoded = json.dumps(proofs, allow_nan=False).encode()
+    require(0 < len(encoded) <= 32768)
+    try:
+        result = subprocess.run(command, input=encoded, capture_output=True, timeout=15)
+    except (subprocess.TimeoutExpired, OSError):
+        print("SSH unavailable. Check your host, SSH keys and Docker access.", file=sys.stderr)
+        return False
+    if result.returncode == 0:
+        print("Clawprint verified a matching estimate. See the dashboard for each bay.",
+              file=sys.stderr)
+        return True
+    if b"No unique matching active print" not in result.stderr:
+        print("Cannot import. Check SSH, the container name and ./clawprint usage on.",
+              file=sys.stderr)
+    return False
+
+
+class Follower:
+    """One foreground session. Only consider new slices produced while it is open."""
+
+    def __init__(self, start, send):
+        self.start = start
+        self.send = send
+        self.seen = set()
+        self.pending = {}
+        self.next_try = 0
+        self.delay = 5
+
+    def tick(self, paths, now):
+        eligible = []
+        for path in paths:
+            try:
+                info = path.stat()
+                if self.start <= info.st_mtime and 0 <= now - info.st_mtime <= 1800:
+                    eligible.append((path, info.st_ino, info.st_mtime_ns, info.st_size))
+            except OSError:  # Studio may remove a temporary archive at any time
+                continue
+        if len(eligible) > 12 or any(now - key[2] / 1e9 < 2 for key in eligible):
+            return
+        self.seen = {key for key in self.seen if now - key[2] / 1e9 <= 1800}
+        self.pending = {key: proof for key, proof in self.pending.items()
+                        if now - key[2] / 1e9 <= 1800}
+        for key in eligible:
+            if key in self.seen:
+                continue
+            try:
+                record = read_slice(key[0])
+            except (OSError, ValueError, KeyError, BadZipFile, ET.ParseError, RuntimeError, EOFError):
+                continue
+            self.seen.add(key)
+            self.pending[key] = record
+            self.delay, self.next_try = 5, 0
+        if self.pending and len(self.pending) <= 12 and now >= self.next_try:
+            if self.send(list(self.pending.values())):
+                self.pending.clear()
+            else:
+                self.next_try = now + self.delay
+                self.delay = min(60, self.delay * 2)
+
+
+def follow(host, container):
+    try:
+        command = ssh_command(host, container)
+    except ValueError:
+        sys.exit("Use an SSH host alias or user@host and a plain Docker container name.")
+    watcher = Follower(time.time(), lambda proofs: submit(command, proofs))
+    print("Watching for new Bambu Studio slices. Press Ctrl-C to stop.", file=sys.stderr)
+    while True:
+        try:
+            watcher.tick(studio_files(), time.time())
+        except (OSError, ValueError):
+            print("No verified slice. Keep Bambu Studio open.", file=sys.stderr)
+        time.sleep(3)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, nargs="?", help="Sliced .3mf. Defaults to the open macOS Studio session.")
+    parser.add_argument("--follow", metavar="SSH_HOST",
+                        help="Forward new macOS Studio estimates to a trusted Clawprint server until Ctrl-C.")
+    parser.add_argument("--container", help="Server container name (default clawprint-server-1).")
     args = parser.parse_args()
+    if args.follow is not None:
+        if args.file:
+            parser.error("Follow a new session or supply a single file.")
+        try:
+            follow(args.follow, args.container or "clawprint-server-1")
+        except KeyboardInterrupt:
+            return
+    if args.container:
+        parser.error("--container is only valid with --follow.")
     try:
         print(json.dumps(receipts([args.file] if args.file else studio_files()), allow_nan=False))
     except (OSError, ValueError):

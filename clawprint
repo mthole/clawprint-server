@@ -201,7 +201,8 @@ case "$1" in
             case "$2" in always|printing|on-demand) value=$2;; *) fail "Use camera-mode on-demand, printing or always.";; esac
             if grep -Fxq "$key=$value" .env; then exit 0; fi
         else
-            case "${2:-}" in on) value=1;; off) value=0;; *) usage; exit 2;; esac
+            [ "$#" -eq 2 ] || fail "Use ./clawprint $1 on or off."
+            case "$2" in on) value=1;; off) value=0;; *) usage; exit 2;; esac
         fi
         if [ "$1" = controls ]; then
             key=CLAWPRINT_CONTROLS
@@ -214,6 +215,7 @@ case "$1" in
                 confirm "Allow optional hosted notifications. This resumes existing phone subscriptions."
             fi
         elif [ "$1" = usage ]; then
+            key=CLAWPRINT_USAGE
             if [ "$value" = 1 ]; then
                 confirm "Allow Clawprint to read matching local 3MF files from the printer for usage estimates. Enable deductions separately in the app."
             fi

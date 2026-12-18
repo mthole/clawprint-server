@@ -2,7 +2,7 @@
 
 **[Start with the step-by-step Linux guide](https://github.com/mthole/clawprint-server/blob/main/README.md)** to download the installer, answer each prompt and check the expected output. If you already have the installer, start below.
 
-Monitor an H2C in LAN Only mode on your iPhone and in a browser. You can also share the camera with Home Assistant. The Linux server runs on your network and uses the printer’s LAN access code.
+Monitor an H2C in LAN Only mode on your iPhone and in a browser. Add the camera, spool balances and drying status to Home Assistant with its own read-only account. The Linux server runs on your network and uses the printer’s LAN access code.
 
 ## Before you start
 
@@ -36,7 +36,15 @@ Run `./clawprint web` in the installer folder. Open the printed HTTPS address an
 
 The read-only dashboard shows the camera, current print, temperatures and AMS trays. Tap a spool for details. If live video stops, the dashboard tries to show dated snapshots while it reconnects. Close the tab or sign out when you’re done. Each browser session lasts up to 30 days and is independent of the iPhone app.
 
+## Camera startup
+
+Run `./clawprint camera-mode` to see the server preference. Use `./clawprint camera-mode printing` to keep video ready during active and paused prints, or `./clawprint camera-mode always` to leave the shared camera running whenever reachable. Both reuse the same upstream connection. To return to the default idle timeout, run `./clawprint camera-mode on-demand`. Set this between prints because changing the preference briefly reconnects the server.
+
 ## Home Assistant
+
+Install the [Clawprint integration](https://github.com/mthole/clawprint-homeassistant) for printer status, AMS sensors, balances, events and video. Restart Home Assistant Core after installation. Run `./clawprint homeassistant home` here and paste the full viewer code into **Settings → Devices & services → Add integration → Clawprint**. The code includes the pinned server identity and a read-only credential. Treat it like a password. Run `./clawprint viewers revoke ha-home` to revoke this example.
+
+### Camera only
 
 For a camera card alongside your existing sensors and graphs, run `./clawprint camera homeassistant` once. In **Settings → Devices & services → Add integration → [Generic Camera](https://www.home-assistant.io/integrations/generic/)**, enter the printed stream source, username and password in separate fields. Pick Basic authentication. Use HTTPS on a trusted network. The camera account has no app permissions.
 
@@ -90,9 +98,41 @@ For pause, stop and AMS control, the H2C normally needs **LAN Only → Developer
 
 - `./clawprint controls on` allows **every paired phone** to send supported printer commands. Review `./clawprint devices` first. To block them, run `./clawprint controls off`.
 - Automatic drying starts disabled. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
-- To track a roll that lacks a printer estimate, tap it and enter the original net weight and current balance. For optional print file estimates, run `./clawprint usage on`, then enable deductions in **Filament & drying**. TCP 990 and passive FTPS data connections must work from the Docker host. An estimate needs a matching cached job, plate, mapping and successful finish. Missing or ambiguous usage is held for review. This feature is experimental. Compare estimated usage with the slicer before relying on it. Choose one inventory system for deductions.
+- To track a roll that lacks a printer estimate, tap it and enter the original net weight and current balance. For optional print file estimates, run `./clawprint usage on`, then enable deductions in **Filament & drying**. TCP 990 and passive FTPS data connections must work from the Docker host. A shortage check needs a matching slice, plate and tray mapping. A deduction also needs a successful finish and an unchanged roll. For [internal storage](#prints-on-internal-storage) you can supply an estimate from Studio. Missing or ambiguous usage is held for review. This feature is experimental. Compare estimated usage with the slicer before relying on it. Choose one inventory system for deductions.
 
 Changing server options restarts the relay briefly. Do this between jobs. These commands never intentionally stop a print.
+
+## Prints on internal storage
+
+Some H2C jobs are visible on the printer but missing from its FTPS file listing. The server can still report progress and detect a printer-reported runout. To add a per-bay shortage check, supply the slice that Bambu Studio sent to the printer.
+
+1. Run `./clawprint usage on` in the Linux installer folder. Turn on deductions separately in the app if you want automatic inventory changes.
+2. Copy `scripts/studio.py` from the installer to the computer running Studio. It uses Python 3.10 or later and the standard library. For a remote server, use your existing trusted SSH connection to the Linux host. Replace `print-box` with your SSH alias. The SSH account needs permission to run Docker.
+3. Choose one method below. Keep Bambu Studio open while the server receives the first printer reports.
+
+### Watch a Studio session on macOS
+
+Start this in a terminal on your Mac **before sending a new print**.
+
+```sh
+python3 studio.py --follow print-box
+```
+
+Leave that terminal open. The helper checks new local Studio slices, waits for a stable file and forwards small estimates to the standard `clawprint-server-1` container. It uses noninteractive SSH with an already verified host key. Use `--container NAME` if your server container has a different name. Press Control-C to stop. Nothing is scheduled or installed in the background.
+
+### Send one estimate
+
+Once the print has started, run this on the computer with the original sliced file. This example assumes you extracted the installer under your Linux home directory.
+
+```sh
+python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.4.0 && ./clawprint import-slice'
+```
+
+On a Mac you can omit the filename to try Studio’s open session. For a local slice on the server, use `python3 scripts/studio.py /path/to/plate.gcode.3mf | ./clawprint import-slice` in the installer folder.
+
+The helper sends a job-title hash, file timestamp, plate and layer numbers, total weight and per-filament weights. It sends no model geometry, paths or G-code. Keep clocks synchronized. The matching file must be from within 30 minutes before the server observed the print or two minutes after. Copying a file can change its timestamp.
+
+Look for confirmation in the terminal and check the web dashboard. If the job, selected plate, layer count, weights or tray mapping cannot be verified, leave the balance for manual review. A mismatch cannot overwrite an existing estimate. Slicer weights are estimates. Confirm the actual amount before relying on a low roll.
 
 ## Troubleshooting
 
@@ -141,7 +181,7 @@ Check Local Network permission in iPhone Settings, the Wi-Fi network and host fi
 <details>
 <summary>Certificate expired or host IP changed</summary>
 
-After confirming the host and updating setup if needed, run `./clawprint rotate`. This invalidates phone pairings, browser sessions, invites and camera accounts. Reconnect your viewers and check the new certificate.
+After confirming the host and updating setup if needed, run `./clawprint rotate`. This invalidates phone pairings, browser sessions, invites, camera accounts and Home Assistant codes. Reconnect your viewers and check the new certificate.
 
 </details>
 

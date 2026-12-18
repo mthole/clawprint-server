@@ -1,6 +1,7 @@
 """Tiny synthetic H2C fixture. No real printer reports or network credentials."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import ssl
 import struct
@@ -17,7 +18,7 @@ def spool(index, material, color, remaining):
 
 
 def report():
-    return json.dumps({"print": {
+    message = {"print": {
         "command": "push_status", "msg": 0, "gcode_state": "RUNNING",
         "task_id": "42", "subtask_name": "Window planter", "plate_idx": 1, "mapping": [0],
         "mc_percent": 46, "layer_num": 132, "total_layer_num": 273, "mc_remaining_time": 38,
@@ -29,7 +30,12 @@ def report():
                 spool(0, "PLA", "0F9085FF", 65), spool(1, "PLA", "F1A43AFF", 21),
                 spool(2, "PLA", "DE5362FF", 92), spool(3, "PLA", "786047FF", -1)]},
             {"id": 128, "humidity_raw": 12, "temp": 29, "tray": [
-                spool(0, "PETG", "DEE2E5FF", -1)]}]}}}).encode()
+                spool(0, "PETG", "DEE2E5FF", -1)]}]}}}
+    if os.getenv("SIMULATE_STORAGE") == "1":
+        path = Path("/tmp/report-override.json")
+        message["print"].update(json.loads(path.read_bytes()) if path.exists()
+                                else {"gcode_state": "IDLE", "mc_percent": 0})
+    return json.dumps(message).encode()
 
 
 def encode_size(n):
@@ -128,7 +134,11 @@ async def main():
         context.load_cert_chain(cert, key)
     broker = await asyncio.start_server(mqtt, "0.0.0.0", 8883, ssl=context)
     video = await asyncio.start_server(camera, "0.0.0.0", 322, ssl=context)
-    await asyncio.gather(broker.serve_forever(), video.serve_forever())
+    services = [broker, video]
+    if os.getenv("SIMULATE_STORAGE") == "1":
+        import ftps_fixture
+        services.append(await ftps_fixture.start(context))
+    await asyncio.gather(*(service.serve_forever() for service in services))
 
 
 asyncio.run(main())

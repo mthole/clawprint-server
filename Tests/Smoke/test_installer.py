@@ -100,6 +100,25 @@ class InstallerTests(unittest.TestCase):
                                         capture_output=True,timeout=10)
                 self.assertNotEqual(result.returncode,0)
                 self.assertEqual((cwd / ".env").read_text(),saved)
+            # Permission flags are independent. Start from legacy files, confirm
+            # opt-in, and reject malformed input without changing configuration.
+            for action, key in (("usage", "CLAWPRINT_USAGE"), ("controls", "CLAWPRINT_CONTROLS")):
+                for present in (True, False):
+                    base = configuration if present else configuration.replace(key + "=0\n", "")
+                    (cwd / ".env").write_text(base)
+                    for invalid in (["on"], ["off", "extra"], ["other"]):
+                        result = subprocess.run(["./clawprint", action, *invalid], cwd=root, env=env,
+                            input=b"no\n", capture_output=True, timeout=8)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual((cwd / ".env").read_text(), base)
+                    for value, bit in (("on","1"), ("off","0")):
+                        result = subprocess.run(["./clawprint", action, value], cwd=root, env=env,
+                            input=b"yes\n", capture_output=True, timeout=8)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        lines = (cwd / ".env").read_text().splitlines()
+                        self.assertEqual([l for l in lines if l.startswith(key + "=")], [key + "=" + bit])
+                        self.assertEqual([l for l in lines if l and not l.startswith(key + "=")],
+                                         [l for l in base.splitlines() if l and not l.startswith(key + "=")])
             # Simulate a pre-relay installation and change only the new policy.
             legacy = configuration.replace("CLAWPRINT_RELAY=1\n", "")
             (cwd / ".env").write_text(legacy)

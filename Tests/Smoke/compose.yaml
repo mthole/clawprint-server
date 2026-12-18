@@ -4,8 +4,11 @@ services:
     pull_policy: never
     healthcheck: {disable: true}
     entrypoint: ["python3", "/fixture.py"]
+    environment:
+      SIMULATE_STORAGE: "${CLAWPRINT_TEST_STORAGE:-0}"
     volumes:
       - ./Tests/Smoke/fixture.py:/fixture.py:ro
+      - ./Tests/Smoke/ftps_fixture.py:/ftps_fixture.py:ro
       - printer:/printer:ro
     sysctls:
       net.ipv4.ip_unprivileged_port_start: 0

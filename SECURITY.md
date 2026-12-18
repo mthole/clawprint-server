@@ -11,15 +11,20 @@
 - The short-lived invitation and the device credentials are hashed on the server. The phone stores its credential and certificate fingerprint in Keychain. The camera uses a separate derived key. Treat camera URLs as credentials.
 - The printer access code is stored in the local `printer` Docker volume, separate from `.env`. It must be available to the relay at runtime. Docker administrators can read these volumes and processes. Restrict Docker access and protect backups.
 - The `data` volume stores the certificate and key, pairing hashes, filament state, local job metadata, events and event snapshots. Snapshot retention is approximately one day, with cleanup on use or restart. Event history and inventory persist. The optional FTPS worker keeps print archives in memory. No photos or credentials are bundled with the installer.
-- Rotate the one-year certificate before expiry or when changing the host address. `./clawprint rotate` replaces it, unpairs phones and revokes browser and camera access. Retired identity files remain in the protected data volume for operator recovery. Update the LAN code on the printer if it was disclosed, then run setup again.
+- Rotate the one-year certificate before expiry or when changing the host address. `./clawprint rotate` replaces it, unpairs phones and revokes browser, camera and Home Assistant access. Retired identity files remain in the protected data volume for operator recovery. Update the LAN code on the printer if it was disclosed, then run setup again.
 
 ## Viewer access
 
 - Browser codes work once for five minutes. Verify the server’s HTTPS certificate fingerprint against your terminal before entering a code. The browser receives a Secure, HttpOnly, SameSite=Strict cookie for up to 30 days. Users with access to that browser profile can see live video, the current job name, temperatures and spool details. Sign out when sharing a computer.
 - Each named camera account uses a random password with HTTP Basic authentication over HTTPS. The server stores a hash. The camera client needs the password, so protect that client and its configuration backups. Keep credentials out of URLs, logs and dashboards. A camera account can read video and stills only.
+- The [HA integration](https://github.com/mthole/clawprint-homeassistant) verifies the server identity on status and camera requests. Its code contains a dedicated read-only key. Home Assistant stores the code, so protect its backups. To disconnect the example named home, run `./clawprint viewers revoke ha-home`.
 - Some media clients don’t verify the server certificate on every video connection. In particular, Home Assistant’s Generic Camera can use different TLS settings for the still image and the stream. Use a trusted, isolated network. If you require verified server identity for a media client, confirm that its decoder validates the certificate before giving it credentials.
-- Use `./clawprint viewers` and `./clawprint viewers revoke ID` to disconnect a browser or camera account. The server rechecks access for each HLS request and each new segment of a continuous feed. A client can still display buffered video. Browser and camera credentials have no access to phone API operations, print controls, history or inventory edits.
-- Live video is buffered in memory. The browser loads its player from the local service. The server’s existing event snapshots are separate from the live feed.
+- Use `./clawprint viewers` and `./clawprint viewers revoke ID` to disconnect a browser, camera or Home Assistant account. The server rechecks access for each HLS request and each new segment of a continuous feed. A client can still display buffered video. Browser and camera credentials have no access to phone API operations, print controls, history or inventory edits.
+- Live video is buffered in memory. The optional `always` and `printing` modes can keep one local camera connection open with no viewers. They do not create a video recording. The browser loads its player from the local service. The server’s existing event snapshots are separate from the live feed.
+
+## Optional Studio helper
+
+The helper reads local single-plate Studio archives and sends only the title hash, timestamp, plate, layer count and weights. A hash can reveal a predictable title by comparison. Send estimates only to your own server. The foreground `--follow` option requires an existing verified SSH host and noninteractive Docker access. Leave it closed if you do not want to forward new estimates. The server stores a matching estimate with the local job identity for accounting.
 
 ## Optional notifications
 

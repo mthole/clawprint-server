@@ -66,6 +66,58 @@ class ReceiptTests(unittest.TestCase):
         self.assertFalse(usage.publish(self.dir,verified))
         self.assertEqual(json.loads((self.dir/"usage.json").read_text()),verified)
 
+    def test_follow_submits_only_new_stable_estimates_to_verified_ssh_host(self):
+        when = self.path.stat().st_mtime
+        calls = []
+
+        def send(proofs):
+            calls.append(json.loads(json.dumps(proofs)))
+            return len(calls) > 1
+
+        watch = studio.Follower(when+1, send)
+        watch.tick([self.path], when+10)  # slice preceded operator consent
+        self.assertEqual(calls, [])
+        watch = studio.Follower(when-1, send)
+        watch.tick([self.path], when+0.25)
+        self.assertEqual(calls, [])  # still being written
+        watch.tick([self.path], when+3)
+        watch.tick([self.path], when+4)
+        self.assertEqual(calls, [[self.proof]])
+        watch.tick([self.path], when+20)  # server did not see the print at first
+        watch.tick([self.path], when+31)
+        watch.tick([self.path], when+241)
+        self.assertEqual(calls, [[self.proof], [self.proof]])
+        command = studio.ssh_command("owner@print-box.local", "clawprint-server-1")
+        self.assertIn("StrictHostKeyChecking=yes", command)
+        self.assertIn("BatchMode=yes", command)
+        self.assertEqual(command[-6:], ["docker", "exec", "-i", "clawprint-server-1", "/app/entrypoint", "usage"])
+        with patch("studio.subprocess.run") as execute:
+            execute.return_value.returncode = 0
+            self.assertTrue(studio.submit(command, calls[-1]))
+            self.assertEqual(json.loads(execute.call_args.kwargs["input"]), [self.proof])
+            self.assertNotIn(b"Planter", execute.call_args.kwargs["input"])
+            self.assertNotIn(str(self.path), str(execute.call_args))
+            self.assertNotIn("jobHash", str(execute.call_args.args))
+        for value in ["-opt","a b","a;whoami","bad$0","bad\n","", "../test"]:
+            with self.assertRaises(ValueError):
+                studio.ssh_command(value, "server")
+            with self.assertRaises(ValueError):
+                studio.ssh_command("box", value)
+
+    def test_follow_expiration_and_fail_closed_on_ambiguous_slices(self):
+        when = self.path.stat().st_mtime
+        calls = []
+        watch = studio.Follower(when-1, lambda records: calls.append(records))
+        watch.tick([self.path], when+3)
+        watch.tick([self.path], when+1850)
+        self.assertEqual(len(calls), 1)
+        watch = studio.Follower(when-1, lambda records: calls.append(records))
+        watch.tick([self.path] * 13, when+4)
+        self.assertEqual(len(calls), 1)
+        self.write(skipped=True)
+        watch.tick([self.path], when+8)
+        self.assertEqual(len(calls), 1)
+
     def test_password_source_prefers_configured_file(self):
         code = self.dir / "fixture"
         code.write_text("fixture")

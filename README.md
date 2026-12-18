@@ -4,18 +4,18 @@
 
 - **Follow a print from your Lock Screen.** A Live Activity shows progress and the estimated finish. Opt into push notifications to hear about pauses, failures and finished prints, even when you’re away.
 - **Share the camera.** Watch from the app, a browser and Home Assistant at the same time. Clawprint opens one video connection to the H2C for all of them.
-- **Plan the next print.** See which spools are loaded, track the balance on untagged rolls and check AMS humidity. You can opt into usage estimates and automatic drying separately.
+- **Plan the next print.** See which spools are loaded, track the balance on untagged rolls and check AMS humidity. Get an early warning if a print is likely to run out. You can opt into usage estimates and automatic drying separately.
 
-**[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Upgrade](#upgrade) · [Help](#troubleshooting)
+**[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Filament check](#will-this-print-run-out) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 > [!NOTE]
-> **The installer includes the read-only web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, Clawprint 0.2 build 4 or later, and iOS 27 or later. You can use the browser right away.
+> **The installer includes the read-only web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. We recommend build 5 for the notification fix. You can use the browser right away.
 
 ## How it works
 
 ![The H2C sends printer and AMS reports and one camera stream to Clawprint Server on Linux. The iPhone, web browser and Home Assistant connect locally. An optional relay sends progress and alerts through Apple to your phone.](docs/how-it-works.svg)
 
-The server runs in Docker and listens for printer updates while your phone sleeps. On home Wi-Fi you can open the camera, check history or use the controls you’ve enabled in the app. The browser has a read-only view. Home Assistant can use the same camera alongside your existing sensors and automations.
+The server runs in Docker and listens for printer updates while your phone sleeps. On home Wi-Fi you can open the camera, check history or use the controls you’ve enabled in the app. The browser has a read-only view. The optional Home Assistant integration adds camera, spool balances, humidity, drying status and print events alongside your existing sensors and automations.
 
 For [optional notifications](SECURITY.md#optional-notifications), the server sends event and progress data to the Clawprint relay, which delivers updates through Apple. You can leave your router’s incoming ports closed. Live video and controls still need a connection to your home network.
 
@@ -38,12 +38,13 @@ For [optional notifications](SECURITY.md#optional-notifications), the server sen
 
 Install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). Check that `docker info` and `docker compose version` work on the server. You’ll also need `curl`, `tar` and `sha256sum`.
 
-In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.3.1/clawprint-0.3.1.tar.gz) automatically selects the right image for your CPU.
+In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.4.0/clawprint-0.4.0.tar.gz) automatically selects the right image for your CPU.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.3.1/clawprint-0.3.1.tar.gz -o clawprint-0.3.1.tar.gz &&
-tar -xzf clawprint-0.3.1.tar.gz &&
-cd clawprint-0.3.1
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.4.0/clawprint-0.4.0.tar.gz -o clawprint-0.4.0.tar.gz &&
+echo '198643e34d40ce7f41f94acb15e97d3493f48a48542b81ddd3e77b7808d8cd29  clawprint-0.4.0.tar.gz' | sha256sum -c - &&
+tar -xzf clawprint-0.4.0.tar.gz &&
+cd clawprint-0.4.0
 ```
 
 ### 2. Start the server
@@ -117,37 +118,47 @@ For a desk monitor or tablet, run this in the installer folder.
 
 The browser stays signed in for 30 days. Sign out on shared computers. Use `./clawprint viewers` to list browsers and camera clients, then `./clawprint viewers revoke ID` to remove one.
 
+### Camera startup
+
+One stream serves every Clawprint viewer. On a fresh install the server opens it on demand. If you check often, keep a few seconds of video in memory to start playback faster. Choose the setting once on the Linux server. It applies to the iPhone, browser and Home Assistant.
+
+| Run in the installer folder | When the server keeps video ready |
+| --- | --- |
+| `./clawprint camera-mode on-demand` | Only while viewers need it, plus a short idle timeout. This is the default. |
+| `./clawprint camera-mode printing` | Throughout a print, including pauses. Between jobs it opens on demand. |
+| `./clawprint camera-mode always` | Whenever the printer camera is reachable, including while the printer is idle. |
+
+Run `./clawprint camera-mode` to check your setting. Changing it briefly restarts the relay. **Always** uses continuous local bandwidth and one camera slot. The live buffer stays in RAM. [Event snapshots](SECURITY.md#trust-boundaries) are handled separately.
+
 ## Home Assistant
 
-Keep your existing printer sensors, humidity graphs and automations. To show the shared video on your dashboard, give Home Assistant its own camera-only account.
+Add the [Clawprint integration](https://github.com/mthole/clawprint-homeassistant) to put the camera, AMS humidity and drying temperatures, spool balances and print events on your dashboard. It reads the same data as the app with a separate viewer account.
 
-```sh
-./clawprint camera homeassistant
-```
+1. Install the integration on your Home Assistant host and restart Home Assistant Core.
+2. In the Clawprint Server folder, run `./clawprint homeassistant home`. Keep the code private.
+3. In **Settings → Devices & services → Add integration → Clawprint**, paste that code. Check **Live camera** and a spool reading. Try the [example dashboard](https://github.com/mthole/clawprint-homeassistant#example-dashboard).
 
-1. In **Settings → Devices & services → Add integration**, choose [Generic Camera](https://www.home-assistant.io/integrations/generic/).
-2. Enter **Stream source**, **Username** and **Password** in their separate fields. Choose **Basic** authentication over HTTPS. The password appears once. Keep it out of dashboard YAML.
-3. Leave **Still image URL** blank for the first test. Home Assistant can make snapshots from the stream. The first image after the camera goes idle can take several seconds.
-4. Check the preview, then select the new camera on the dashboard’s picture card and set **Camera view** to **Live**. Keep the original camera available while you verify playback.
-5. If your notifications include photos, point those images at the new camera too. Close old direct camera views so they stop using printer connections.
+Keep your existing Bambu sensors and controls as needed. Choose a single owner for each drying policy, inventory deduction and notification. For video alone, the built-in [Generic Camera option](QUICKSTART.md#camera-only) also works.
 
-For faster snapshots, enter the **Still image URL** from the terminal if Home Assistant trusts the server certificate. [More camera options](QUICKSTART.md#home-assistant)
+## Will this print run out?
 
-This account can only read the camera. Remove its access with `./clawprint viewers revoke camera-homeassistant`.
+Enter the original net weight and current balance for each untagged spool in the app. Enable optional file access on your server with `./clawprint usage on`. When Clawprint can match a slice to the current job, it compares the grams needed in each bay with that roll’s available estimate. The web dashboard flags shortages and opted-in phones can receive a warning. Missing data stays unknown.
 
-If you use automatic drying or filament deductions, let one system handle each task so both systems don’t act on the same report.
+**Internal storage can hide a print from the server.** The [optional Bambu Studio helper](QUICKSTART.md#prints-on-internal-storage) can supply the matching estimate over SSH. It sends a hash of the job title, plate, layer count, time and weights. The model stays on your computer.
+
+Automatic deductions are a separate choice in **Filament & drying**. A finished job with a verified assignment can debit the original manual roll once. When a roll runs out, confirm the replacement in the app and review the split. Clawprint won’t charge the entire print to the replacement.
 
 ## Upgrade
 
 [Download and extract](#1-get-the-installer) the new installer next to the existing folder on the **same Linux server**. Keep your existing volumes and pairing. If you use notifications, update the app in TestFlight to 0.2 build 4 or later.
 
-Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0, 0.2.0, 0.2.1 or 0.3.0) and run the following commands.
+Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0 through 0.3.1) and run the following commands.
 
 ```sh
-old=clawprint-0.3.0
+old=clawprint-0.3.1
 "$old/clawprint" stop &&
-cp -p "$old/.env" clawprint-0.3.1/.env &&
-cd clawprint-0.3.1 &&
+cp -p "$old/.env" clawprint-0.4.0/.env &&
+cd clawprint-0.4.0 &&
 ./clawprint start &&
 ./clawprint doctor --camera
 ```
@@ -223,7 +234,7 @@ This pilot targets one H2C per installation. The portable package has been teste
 ```sh
 git clone https://github.com/mthole/clawprint-server.git
 cd clawprint-server
-git checkout v0.3.1
+git checkout v0.4.0
 ./clawprint build
 ./clawprint setup
 ```
@@ -232,14 +243,14 @@ The Dockerfile pins the Swift dependencies through `Package.resolved`. The build
 
 ```sh
 swift test -j 3
-python3 Tests/Smoke/test_installer.py
-python3 Tests/Smoke/test_usage.py
+python3 -m unittest discover -s Tests/Smoke -p 'test_*.py'
 ./clawprint build
 python3 Tests/Smoke/test_stack.py
 python3 Tests/Smoke/test_viewers.py
+python3 Tests/Smoke/test_accounting.py
 ```
 
-The last two tests run isolated simulated printers on loopback. They check pairing, viewer permissions, simultaneous playback over a single upstream connection, idle shutdown, revocation and restarts. The fixture generates a video pattern locally and uses synthetic reports. Run the stack test on a development machine with an available Docker subnet.
+The last three tests run isolated simulated printers on loopback. They check pairing, viewer permissions, simultaneous playback over a single upstream connection, idle shutdown, revocation, restarts, FTPS accounting and a same-color replacement. The fixture generates a video pattern locally and uses synthetic reports. Run the stack test on a development machine with an available Docker subnet.
 
 </details>
 

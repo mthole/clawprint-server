@@ -4,26 +4,27 @@
 iPhone ────────────┐
 Web dashboard ─────┼─ HTTPS :8443 ─ Clawprint ── MQTT/TLS :8883 ── H2C
 Home Assistant ────┘                │    └────── FTPS :990 (opt-in)
-(camera only)                       └─ loopback ─ go2rtc ─ RTSPS :322
+(status and video)                  └─ loopback ─ go2rtc ─ RTSPS :322
 ```
 
 On Linux amd64 and arm64, the Swift service publishes the single HTTPS port. The camera container shares the service’s network namespace and listens on loopback. The go2rtc API and RTSP re-serving stay private.
 
 ## Shared video
 
-All Clawprint clients use the same named go2rtc source. It opens one RTSPS connection on demand. One reader drains the H.264 transport stream into a bounded memory buffer, splits at keyframes and uses presentation timestamps for duration. The phone and web dashboard receive relative HLS playlists with the same immutable media segments. One slow browser or a retry can’t drain another viewer’s data. Each request is authorized independently. Home Assistant can consume the same bytes as a continuous MPEG-TS response over HTTPS. Still requests share a short-lived frame cache.
+All Clawprint clients use the same named go2rtc source. It opens one RTSPS connection shared by all downstream viewers. One reader drains the H.264 transport stream into a bounded memory buffer, splits at keyframes and uses presentation timestamps for duration. The phone and web dashboard receive relative HLS playlists with the same immutable media segments. One slow browser or a retry can’t drain another viewer’s data. Each request is authorized independently. Home Assistant can consume the same bytes as a continuous MPEG-TS response over HTTPS. Still requests share a short-lived frame cache.
 
-The reader winds down after eight seconds without viewers. The sidecar then releases the printer camera when its consumers are gone. A preloaded Home Assistant camera, a thumbnail refresh or a still for an event can also open the camera. Other software pointed directly at the H2C still makes its own connections.
+By default the reader winds down after eight seconds without viewers. The `printing` mode holds it open while fresh telemetry indicates an active or paused job. The `always` mode continuously requests video and backs off after failures. A viewer can retry immediately. The in-memory ring is limited to 14 segments and 24 MiB. The sidecar releases the printer camera when its consumers are gone. A preloaded Home Assistant camera, a thumbnail refresh or a still for an event can also open the camera. Other software pointed directly at the H2C still makes its own connections.
 
 ## Interfaces
 
 - `GET /health` reports process health. Use `./clawprint doctor` to confirm the printer is reporting.
 - `GET /` serves local monitor assets. `POST /watch/login` consumes a one-use browser code. `GET /watch/status` and `GET /watch/camera/…` require that browser’s cookie. `POST /watch/logout` revokes it. The status response includes the current job name and AMS data and omits phone credentials, event history, internal print IDs and file paths.
 - Basic authentication on `/live/stream.ts`, `/live/frame.jpeg` and `/live/stream.m3u8` is scoped to named camera accounts. Continuous MPEG-TS works with decoders that lose request options between HLS playlists.
+- `GET /ha/status` serves a versioned read-only projection with unit and bay IDs, sensor values, policy, supply information and recent typed events. The scoped HA credential also reads shared video. It cannot access phone endpoints, filenames, print commands or inventory writes.
 - `POST /pair` exchanges a short-lived invitation for one phone credential. Authenticate the certificate from the local code before exchanging anything. Redirects must be refused.
 - Authenticated `/v1/state`, `/v1/events` and `/v1/snapshot.jpg` supply the dashboard. A camera-only key is scoped to that phone. `DELETE /v1/pairing` revokes the caller.
 - `POST /v1/filament` applies revision-checked inventory edits. `POST /v1/commands` also requires explicit operator opt-in and a fresh report. A command acknowledgement confirms dispatch. Check subsequent printer status for the physical result.
-- See the [versioned protocol types](https://github.com/mthole/BambuKit/tree/0.1.0/Sources/BambuKit) and [integration test](Tests/Smoke/test_stack.py) for the wire format.
+- See the [versioned protocol types](https://github.com/mthole/BambuKit/tree/0.2.1/Sources/BambuKit) and [integration test](Tests/Smoke/test_stack.py) for the wire format.
 
 ## What the printer supplies
 
@@ -31,17 +32,19 @@ The server requests a full report on connect, merges status updates and reconnec
 
 Manual estimates are local inventory. The optional usage worker uses implicit FTPS, downloads a bounded matching 3MF into memory, and reads only the selected plate’s slice metadata. It does not extract an archive to disk or upload to the printer. Unsupported tasks, old cache files, missing FTPS commands, skipped objects in slice metadata, ambiguous matches, inconsistent weights, incomplete mappings and changed rolls can prevent settlement. A slicer estimate cannot measure purges, splices, failures or physical swaps perfectly. Review uncertain jobs. Further testing on physical H2C firmware is needed.
 
+[Studio estimates](QUICKSTART.md#prints-on-internal-storage) cover files a printer does not expose over FTPS. The operator command requires one verified hash, time, plate and layer match, maps the slicer indices onto live bays and rejects conflicting totals. The coordinator persists the first reliable comparison for the job so restarts do not emit a second warning. A manual estimate comes from the assigned roll. RFID mass needs a reported capacity and a percentage near the start. On a confirmed runout with a single unambiguous manual spool, the ledger parks its last estimate for review. Ambiguous splits are flagged. An identical color on a replacement does not make it the same roll.
+
 Host controls and automatic drying are separate. The local policy requires a full set of tray reports, known occupancy, tagged rolls with drying instructions, fresh observations and an explicit unit choice. A manual stop places the unit on hold. Disabling future starts leaves running cycles under printer control.
 
 ## Home Assistant
 
-Home Assistant connects as a [camera-only viewer](QUICKSTART.md#home-assistant) alongside your existing sensors, graphs and automations. The standalone installer reads its own printer reports directly. Designate a single owner for automatic drying and balance deductions. Duplicate writers can start heat or double-count usage.
+Home Assistant can use the [Clawprint integration](https://github.com/mthole/clawprint-homeassistant) for verified status and video, or a [camera-only viewer](QUICKSTART.md#camera-only). The integration polls every 15 seconds and uses the current event list as its baseline after setup or a connection gap. The standalone installer reads its own printer reports directly. Designate a single owner for automatic drying and balance deductions. Duplicate writers can start heat or double-count usage.
 
 The source retains a file bridge and optional push implementation for existing operators with their own infrastructure. The standalone Compose project uses separate volumes, refuses existing bridge data and never asks for Apple signing keys. The hosted option uses a separate, opt-in protocol.
 
 ## Notifications
 
-Build 4 and server 0.2.1 or later agree on the beta host. The server advertises `notificationRelay:clawprint-push.crashprone.com` in its features. The iPhone checks the whole value against its own fixed host. It never takes a registration URL from the LAN. If the versions disagree, local features remain available. Update both clients to enable alerts.
+Clawprint 0.2 builds 4 and 5 use the same beta host as server 0.2.1 and later. The server advertises `notificationRelay:clawprint-push.crashprone.com` in its features. The iPhone checks the whole value against its own fixed host. It never takes a registration URL from the LAN. If the versions disagree, local features remain available. Update both clients to enable alerts.
 
 1. The paired iPhone asks its local server for `GET /v1/relay`. It verifies the public Ed25519 route derived from that pairing and asks the user for permission. A server with `CLAWPRINT_RELAY=0` in its environment omits the entire interface.
 2. The official app signs a one-time challenge with Apple App Attest and registers the route and its APNs targets with the hosted service over HTTPS. The home server never receives the Apple device token.
