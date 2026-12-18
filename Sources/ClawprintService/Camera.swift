@@ -2,6 +2,25 @@ import AsyncHTTPClient
 import Foundation
 import NIOCore
 
+/// Server-wide preference. A missing or misspelled value never starts an idle camera.
+public enum CameraMode: String, Sendable {
+    case onDemand = "on-demand", printing, always
+
+    public init(setting: String?) {
+        self = setting.flatMap(CameraMode.init(rawValue:)) ?? .onDemand
+    }
+
+    public func shouldWarm(printing: Bool, reported: Date?, now: Date) -> Bool {
+        switch self {
+        case .always: return true
+        case .onDemand: return false
+        case .printing:
+            guard printing, let reported else { return false }
+            return (-5..<120).contains(now.timeIntervalSince(reported))
+        }
+    }
+}
+
 /// The printer's camera, through the go2rtc sidecar: go2rtc holds the one RTSPS connection to
 /// the printer and fans it out (the printer stalls with three viewers of its own).
 ///
@@ -24,6 +43,9 @@ public actor Camera {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         Self.prune(directory)
     }
+
+    /// Retain the existing segment producer. Never decode JPEGs to keep it alive.
+    public func keepVideoWarm() async { await video.prewarm() }
 
     /// A current JPEG frame (about 2 s when the stream is cold), or an error after 6 s in all:
     /// an alert waits for it.

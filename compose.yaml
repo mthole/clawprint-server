@@ -19,6 +19,7 @@ services:
       CLAWPRINT_USAGE: "${CLAWPRINT_USAGE:-0}"
       CLAWPRINT_PAIRING: "1"
       CLAWPRINT_RELAY: "${CLAWPRINT_RELAY:-1}"
+      CLAWPRINT_CAMERA_MODE: "${CLAWPRINT_CAMERA_MODE:-on-demand}"
       CLAWPRINT_TLS: /data/tls
       PRINTER_HOST: "${PRINTER_HOST:?Run ./clawprint setup}"
       PRINTER_NAME: "${PRINTER_NAME:-H2C}"

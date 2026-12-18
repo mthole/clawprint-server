@@ -75,7 +75,19 @@ def check():
     fetch("/live/stream.ts", web, 401)
     fetch("/watch/camera/stream.ts", web, 404)
     request(pin, "/v1/state", 401, password)
-    for h in (camera, web):
+    credential = operator("homeassistant","test").decode().strip()
+    assert credential.startswith("clawprint:ha1:")
+    info = json.loads(base64.urlsafe_b64decode(credential.split(":")[-1]))
+    assert info["pin"] == pin and info["origin"] == BASE and info["name"] == "test"
+    assert info["key"] not in operator("viewers").decode()
+    ha = {"Authorization": "Bearer ha.test." + info["key"]}
+    status = json.loads(fetch("/ha/status",ha)[0])
+    assert status["schema"] == 1 and status["online"] and status["camera"]
+    assert [len(u["spools"]) for u in status["units"]] == [4,1]
+    assert not any(k in str(status) for k in ["Window planter","cameraPath","jobName","taskID","activityChannel"])
+    for other in (camera,web,{}):
+        fetch("/ha/status",other,401)
+    for h in (camera, web, ha):
         fetch("/v1/state",h,401)
         for path in ("/v1/filament","/v1/commands","/v1/relay/test"):
             fetch(path,h,401,{})
@@ -83,7 +95,7 @@ def check():
     print("PASS • browser, camera and phone permissions are separate",flush=True)
 
     readers=[(original["cameraPath"],{}),("/watch/camera/stream.m3u8",web),
-             ("/live/stream.m3u8",camera),("/watch/camera/stream.m3u8",web)]
+             ("/live/stream.m3u8",camera),("/live/stream.m3u8",ha)]
     def start(reader):
         path, h = reader
         uri = fetch(path,h)[0].decode().strip().splitlines()[-1]
@@ -155,6 +167,11 @@ def check():
     compose("up","-d","--wait","--wait-timeout","60")
     fetch("/watch/status",web)
     fetch("/live/frame.jpeg",camera)
+    assert json.loads(fetch("/ha/status",ha)[0])["instance"] == status["instance"]
+    assert fetch("/live/frame.jpeg",ha)[0].startswith(b"\xff\xd8")
+    operator("viewers","revoke","ha-test")
+    fetch("/ha/status",ha,401)
+    fetch("/live/frame.jpeg",ha,401)
     fetch("/watch/logout",dict(login,**web),204,{})
     fetch("/watch/status",web,401)
     operator("viewers","revoke","camera-lab")

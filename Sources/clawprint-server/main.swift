@@ -129,6 +129,18 @@ if api == nil { logger.warning("no CLAWPRINT_API_TOKEN: the API is off") }
 
 await withTaskGroup(of: Void.self) { group in
     group.addTask { await connection.run() }
+    let cameraMode = CameraMode(setting: environment["CLAWPRINT_CAMERA_MODE"])
+    if let camera, cameraMode != .onDemand {
+        group.addTask {
+            while !Task.isCancelled {
+                if await cameraMode.shouldWarm(printing: monitor.snapshot?.isPrinting == true,
+                                               reported: monitor.lastReportAt, now: Date()) {
+                    await camera.keepVideoWarm()
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
     if let relay { group.addTask { await relay.run() } }
     if let api {
         group.addTask {

@@ -3,6 +3,18 @@ import Testing
 @testable import ClawprintService
 
 struct TransportTests {
+    @Test func cameraWarmingIsOptInAndNeverTreatsStalePrintsAsRunning() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(CameraMode(setting: nil) == .onDemand)
+        #expect(CameraMode(setting: "true") == .onDemand)
+        #expect(CameraMode(setting: "always").shouldWarm(printing: false, reported: nil, now: now))
+        #expect(!CameraMode.onDemand.shouldWarm(printing: true, reported: now, now: now))
+        #expect(CameraMode.printing.shouldWarm(printing: true, reported: now-10, now: now))
+        #expect(!CameraMode.printing.shouldWarm(printing: true, reported: now-120, now: now))
+        #expect(!CameraMode.printing.shouldWarm(printing: false, reported: now, now: now))
+        #expect(!CameraMode.printing.shouldWarm(printing: true, reported: now+120, now: now))
+    }
+
     private let tables = Data(repeating: 0x47, count: 376)
 
     private func frame(_ pts: Int, nal: UInt8 = 0x65) -> Data {

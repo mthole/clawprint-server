@@ -22,6 +22,8 @@ actor LiveVideo {
     private var segments: [Segment] = []
     private var target = 1
     private var bytes = 0
+    private var retryAt = ContinuousClock.now
+    private var retrySeconds = 2
 
     init(base: URL, stream: String, http: HTTPClient) {
         self.base = base
@@ -29,12 +31,22 @@ actor LiveVideo {
         self.http = http
     }
 
-    private func attach() async throws -> (String, String) {
+    /// Periodic demand goes through the same epoch as browsers and apps.
+    /// Back off unattended retries. Opening a viewer can always retry immediately.
+    func prewarm() {
+        guard epoch != nil || ContinuousClock.now >= retryAt else { return }
+        startIfNeeded()
+    }
+
+    private func startIfNeeded() {
         accessed = .now
-        if epoch == nil {
-            epoch = UUID().uuidString
-            Task { await self.run() }
-        }
+        guard epoch == nil else { return }
+        epoch = UUID().uuidString
+        Task { await self.run() }
+    }
+
+    private func attach() async throws -> (String, String) {
+        startIfNeeded()
         let id = epoch
         let start = ContinuousClock.now
         while codecs == nil, id == epoch, start.duration(to: .now) < .seconds(7) {
@@ -111,6 +123,13 @@ actor LiveVideo {
 
     private func run() async {
         defer {
+            if accessed.duration(to: .now) < .seconds(8) {
+                retryAt = .now.advanced(by: .seconds(retrySeconds))
+                retrySeconds = min(60, retrySeconds * 2)
+            } else {
+                retrySeconds = 2
+                retryAt = .now
+            }
             epoch = nil
             codecs = nil
             segments = []
@@ -139,6 +158,7 @@ actor LiveVideo {
                     guard part.seconds.rounded() <= Double(target) else { throw Failure.malformed }
                     last = .now
                     segments.append(part)
+                    if segments.count >= 4 { retrySeconds = 2 }
                     bytes += part.bytes.count
                     // Six published plus eight previous segments for slow readers. The
                     // byte cap also bounds memory if the video bitrate changes abruptly.

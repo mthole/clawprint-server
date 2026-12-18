@@ -18,6 +18,7 @@ Clawprint for H2C on Linux
   ./clawprint pair --text         Pipe a five-minute pairing code to a clipboard
   ./clawprint web                 Pair one read-only browser
   ./clawprint import-slice         Read a matching Studio estimate from stdin
+  ./clawprint camera-mode [on-demand|printing|always]  View or set the shared video buffer policy
   ./clawprint camera NAME         Add a camera-only client such as Home Assistant
   ./clawprint homeassistant NAME  Pair a read-only Home Assistant integration
   ./clawprint viewers             List browser, camera and HA readers
@@ -131,12 +132,20 @@ setup() {
     [ "${#access}" -ge 8 ] && [ "${#access}" -le 32 ] || fail "Check the printer's LAN access code."
     relay=1
     if [ -f .env ] && grep -Fxq "CLAWPRINT_RELAY=0" .env; then relay=0; fi
+    camera_mode=on-demand
+    if [ -f .env ]; then
+        case "$(sed -n 's/^CLAWPRINT_CAMERA_MODE=//p' .env)" in
+            always) camera_mode=always;;
+            printing) camera_mode=printing;;
+        esac
+    fi
     cat >.env.next <<EOF
 CLAWPRINT_HOST=$server
 CLAWPRINT_PORT=8443
 CLAWPRINT_CONTROLS=0
 CLAWPRINT_USAGE=0
 CLAWPRINT_RELAY=$relay
+CLAWPRINT_CAMERA_MODE=$camera_mode
 PRINTER_HOST=$printer
 PRINTER_SERIAL=$serial
 PRINTER_NAME=$name
@@ -180,8 +189,20 @@ case "$1" in
     devices) operator devices;;
     revoke) [ "$#" -eq 2 ] || fail "Specify one device ID from ./clawprint devices."
         operator revoke "$2";;
-    controls|usage|notifications)
-        case "${2:-}" in on) value=1;; off) value=0;; *) usage; exit 2;; esac
+    controls|usage|notifications|camera-mode)
+        if [ "$1" = camera-mode ]; then
+            key=CLAWPRINT_CAMERA_MODE
+            if [ "$#" -eq 1 ]; then
+                mode=$(sed -n 's/^CLAWPRINT_CAMERA_MODE=//p' .env)
+                printf '%s\n' "${mode:-on-demand}"
+                exit 0
+            fi
+            [ "$#" -eq 2 ] || fail "Use camera-mode on-demand, printing or always."
+            case "$2" in always|printing|on-demand) value=$2;; *) fail "Use camera-mode on-demand, printing or always.";; esac
+            if grep -Fxq "$key=$value" .env; then exit 0; fi
+        else
+            case "${2:-}" in on) value=1;; off) value=0;; *) usage; exit 2;; esac
+        fi
         if [ "$1" = controls ]; then
             key=CLAWPRINT_CONTROLS
             if [ "$value" = 1 ]; then
@@ -192,15 +213,14 @@ case "$1" in
             if [ "$value" = 1 ]; then
                 confirm "Allow optional hosted notifications. This resumes existing phone subscriptions."
             fi
-        else
-            key=CLAWPRINT_USAGE
+        elif [ "$1" = usage ]; then
             if [ "$value" = 1 ]; then
                 confirm "Allow Clawprint to read matching local 3MF files from the printer for usage estimates. Enable deductions separately in the app."
             fi
         fi
         sed "s/^$key=.*/$key=$value/" .env >.env.next
-        # A 0.1.0 installation won't have a relay policy in its existing .env.
-        if [ "$key" = CLAWPRINT_RELAY ] && ! grep -q "^$key=" .env.next; then
+        # Older installations may lack the relay or video policy.
+        if ! grep -q "^$key=" .env.next; then
             printf '\n%s=%s\n' "$key" "$value" >>.env.next
         fi
         grep -Fxq "$key=$value" .env.next || fail "Check .env configuration."

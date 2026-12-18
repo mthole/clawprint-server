@@ -86,6 +86,20 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("CLAWPRINT_CONTROLS=0\n", configuration)
             self.assertIn("CLAWPRINT_USAGE=0\n", configuration)
             self.assertIn("CLAWPRINT_RELAY=1\n", configuration)
+            self.assertIn("CLAWPRINT_CAMERA_MODE=on-demand\n", configuration)
+            original = configuration.replace("CLAWPRINT_CAMERA_MODE=on-demand\n", "")
+            (cwd / ".env").write_text(original)
+            for mode in ("printing","always","always","on-demand"):
+                subprocess.run(["./clawprint","camera-mode",mode],cwd=root,env=env,check=True,
+                               stdout=subprocess.PIPE,timeout=10)
+                lines=(cwd / ".env").read_text().splitlines()
+                self.assertEqual([l for l in lines if l],original.splitlines()+["CLAWPRINT_CAMERA_MODE="+mode])
+            saved = (cwd / ".env").read_text()
+            for mode in ("bogus","yes","always\nCLAWPRINT_CONTROLS=1"):
+                result = subprocess.run(["./clawprint","camera-mode",mode],cwd=root,env=env,
+                                        capture_output=True,timeout=10)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual((cwd / ".env").read_text(),saved)
             # Simulate a pre-relay installation and change only the new policy.
             legacy = configuration.replace("CLAWPRINT_RELAY=1\n", "")
             (cwd / ".env").write_text(legacy)
