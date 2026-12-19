@@ -96,7 +96,7 @@ public actor Monitor {
     public var snapshot: PrinterSnapshot? {
         guard hasBaseline else { return nil }
         var result = state.snapshot
-        if result.isPrinting {
+        if result.isPrinting || result.gcodeState == .failed {
             var hints = engine.activityHints
             hints.shortage = shortage?.message
             result.activityHints = hints

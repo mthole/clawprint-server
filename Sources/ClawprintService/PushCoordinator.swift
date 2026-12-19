@@ -45,9 +45,7 @@ public actor PushCoordinator {
             case .drying(let unit): await dryerConfirmed(unit)
             case .tick(let snapshot):
                 if let snapshot { await progress(snapshot) }
-                else if await prepareDelivery(now: .now), additional {
-                    await updateListeners(nil, at: .now, join: false)
-                }
+                else { await noReport(now: .now) }
             }
         }
     }
@@ -76,6 +74,45 @@ public actor PushCoordinator {
               current.environment == target.environment,
               current.printers?[key]?.id == target.printers?[key]?.id else { return false }
         return direct.key == key
+    }
+
+    // A failed broadcast must not hide a refill request until the next
+    // eight-minute refresh. Retry only the latest frame, on the original
+    // delivery path, with its original timestamp and stale date.
+    private enum Destination: Hashable {
+        case channel(APNsEnvironment, String)
+        case token(APNsEnvironment, String)
+    }
+    private struct Retry {
+        var request: APNsRequest
+        var due: Date
+        var delay: TimeInterval
+        var deadline: Date
+    }
+    private var pending: [Destination: Retry] = [:]
+
+    private func due(_ destination: Destination, at now: Date) -> APNsRequest? {
+        guard let retry = pending[destination], retry.due <= now else { return nil }
+        guard now < retry.deadline else { pending[destination] = nil; return nil }
+        return retry.request
+    }
+
+    private func deferUpdate(_ request: APNsRequest, for destination: Destination, at now: Date) {
+        let last = pending[destination]
+        let delay = min(120, (last?.delay ?? 5) * 2)
+        pending[destination] = Retry(request: request, due: now + delay, delay: delay,
+                                     deadline: last?.deadline ?? now + 600)
+    }
+
+    func noReport(now: Date) async {
+        await beginDelivery()
+        defer { finishDelivery() }
+        guard await prepareDelivery(now: now) else { return }
+        if additional {
+            await updateListeners(nil, at: now, join: false)
+        } else if !pending.isEmpty, planner.lastSent?.attention == .offline {
+            await fanOut(nil, devices: await audience().devices, at: now)
+        }
     }
 
     private var retryStart: [APNsEnvironment: Date] = [:]
@@ -108,6 +145,7 @@ public actor PushCoordinator {
             do { try await store.detachActivities() }
             catch { logger.error("Could not isolate interrupted Live Activities."); return false }
             planner = ActivityPlanner()
+            pending.removeAll()
             reconciled = false
             recovering = true
             nextAttempt = [:]
@@ -183,7 +221,12 @@ public actor PushCoordinator {
                 do { try await store.setPlanner(planner) }
                 catch { logger.error("Unable to persist updated print identity") }
             }
-            if additional { await updateListeners(nil, at: now, join: snapshot.isPrinting && planner.matchesRun(snapshot)) }
+            let sameRun = snapshot.isPrinting && planner.matchesRun(snapshot)
+            if additional {
+                await updateListeners(nil, at: now, join: sameRun)
+            } else if sameRun, !pending.isEmpty {
+                await fanOut(nil, devices: await audience().devices, at: now)
+            }
         }
         if !additional { await continueLongPrint(snapshot, now: now) }
     }
@@ -341,6 +384,8 @@ public actor PushCoordinator {
     }
 
     private func deliver(_ push: ActivityPlanner.Push, now: Date) async {
+        // Any newer frame, start or end supersedes every outstanding update.
+        pending.removeAll()
         if case .end = push {
             await store.flushRetirements(using: sender, now: now)
             return
@@ -370,7 +415,7 @@ public actor PushCoordinator {
                 await deliver(request, to: token, environment: device.environment, dropDevice: false)
             }
         case .update(let content, let priority):
-            await fanOut(Pushes.activity(.update, content: content, at: now, priority: priority), devices: devices)
+            await fanOut(Pushes.activity(.update, content: content, at: now, priority: priority), devices: devices, at: now)
         case .end: break // Already handled from the durable queue.
         }
     }
@@ -395,18 +440,26 @@ public actor PushCoordinator {
                 continue
             }
             guard let phone = eligible[id], await stillListening(phone, scope: scope) else { continue }
-            switch change {
-            case .update(let content, let priority):
-                do {
-                    try await sender.broadcast(Pushes.activity(.update, content: content, at: now, priority: priority),
-                                               channelID: entry.channel, environment: entry.environment)
-                    listeners[id]?.last = content
-                    dirty = true
-                } catch let error as APNsError where error.channelIsGone {
-                    listeners[id] = nil
-                    dirty = true
-                } catch { logger.warning("Could not broadcast printer progress.") }
-            default: break
+            let target = Destination.channel(entry.environment, entry.channel)
+            let request: APNsRequest?
+            if case .update(let content, let priority) = change {
+                request = Pushes.activity(.update, content: content, at: now, priority: priority)
+            } else {
+                request = join || planner.lastSent?.attention == .offline ? due(target, at: now) : nil
+            }
+            guard let request, let content = planner.lastSent else { continue }
+            do {
+                try await sender.broadcast(request, channelID: entry.channel, environment: entry.environment)
+                pending[target] = nil
+                listeners[id]?.last = content
+                dirty = true
+            } catch let error as APNsError where error.channelIsGone {
+                pending[target] = nil
+                listeners[id] = nil
+                dirty = true
+            } catch {
+                deferUpdate(request, for: target, at: now)
+                logger.warning("Could not broadcast printer progress.")
             }
         }
         if join, let attributes = planner.active, let content = planner.lastSent {
@@ -449,23 +502,34 @@ public actor PushCoordinator {
     }
 
     /// Broadcast once per environment with a channel; per-activity tokens where there is none.
-    private func fanOut(_ request: APNsRequest, devices: [Device]) async {
+    private func fanOut(_ update: APNsRequest?, devices: [Device], at now: Date) async {
         var channels = await store.state.channels
         for environment in Set(devices.map(\.environment)) {
             guard let id = channels[environment] else { continue }
+            let target = Destination.channel(environment, id)
+            guard let request = update ?? due(target, at: now) else { continue }
             do {
                 try await sender.broadcast(request, channelID: id, environment: environment)
+                pending[target] = nil
             } catch let error as APNsError where error.channelIsGone {
+                pending[target] = nil
                 logger.warning("the \(environment) channel is gone (\(error)); using activity tokens")
                 channels[environment] = nil
                 try? await store.setChannel(nil, for: environment)
             } catch {
+                deferUpdate(request, for: target, at: now)
                 logger.error("broadcast to \(environment) channel failed: \(error)")
             }
         }
         for device in devices where channels[device.environment] == nil {
             guard let token = device.activityToken else { continue }
-            await deliver(request, to: token, environment: device.environment, dropDevice: false)
+            let target = Destination.token(device.environment, token)
+            guard let request = update ?? due(target, at: now) else { continue }
+            if await deliver(request, to: token, environment: device.environment, dropDevice: false) {
+                pending[target] = nil
+            } else {
+                deferUpdate(request, for: target, at: now)
+            }
         }
     }
 

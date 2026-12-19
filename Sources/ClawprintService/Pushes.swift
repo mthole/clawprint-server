@@ -286,9 +286,10 @@ public struct ActivityPlanner: Codable, Sendable {
             content.phase = .canceled
             content.note = "Ended while Clawprint was offline."
         } else {
+            let terminal = PrintActivityAttributes.ContentState(s, now: now)
             content.phase = s.gcodeState == .finish ? .finished
-                : (s.gcodeState == .failed && s.printError?.isCancel != true) ? .failed : .canceled
-            content.note = content.phase == .failed ? PrintActivityAttributes.ContentState(s, now: now).note : nil
+                : s.gcodeState == .failed ? terminal.phase : .canceled
+            content.note = content.phase == .failed ? terminal.note : nil
             if content.phase == .finished { content.percent = 100 }
         }
         return end(content, now: now, dismissAfter: 10 * 60)

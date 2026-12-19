@@ -49,23 +49,94 @@ extension PushTests {
         #expect(starts.last?.content["attention"] as? String == "purging")
         #expect(starts.last?.content["note"] as? String == early.content["note"] as? String)
         job.gcodeState = .pause
+        job.percent = 0
+        job.layer = 0
         job.printError = PrintError(code: 0x1800_8011)
         await resumed.handle(event(.paused, detail: "Load a replacement spool.", code: "runout"),
                              snapshot: job, now: when + 1)
         let stopped = try #require(await sender.sent.last)
         #expect(stopped.target == "chan-sandbox-2")
+        #expect(stopped.content["percent"] as? Int == 85 && stopped.content["layer"] as? Int == 870)
         #expect(stopped.content["attention"] as? String == "runout")
         let sent = await sender.sent.count
         await resumed.progress(job, now: when + 2)
         #expect(await sender.sent.count == sent)
         // Some devices return directly to RUNNING without a .resumed event.
-        await resumed.progress(try longJob(), now: when + 3)
+        job.gcodeState = .running
+        job.printError = nil
+        job.hms = []
+        await resumed.progress(job, now: when + 3)
         let clear = try #require(await sender.sent.last)
         #expect(clear.request.priority == 10)
         #expect(clear.content["phase"] as? String == "printing")
         #expect(clear.content["note"] == nil && clear.content["attention"] == nil)
         #expect(clear.content["endsAt"] != nil)
         #expect(clear.content["percent"] as? Int == 85)
+    }
+
+    @Test func lostUpdatesRetrySilentlyEvenWhenThePrinterStopsReporting() async throws {
+        let sender = FakeSender()
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await startJob(sender, store, c)
+        let job = try longJob()
+        await sender.failNextBroadcast()
+        await c.handle(event(.offlineMidPrint), snapshot: job, now: t0 + 120)
+        let before = await sender.sent.count
+        await c.noReport(now: t0 + 125)
+        #expect(await sender.sent.count == before)
+        await sender.failNextBroadcast()
+        await c.noReport(now: t0 + 130)
+        await c.noReport(now: t0 + 141)
+        #expect(await sender.sent.count == before) // backoff now 20s
+        await c.noReport(now: t0 + 150)
+        let delivered = await sender.sent
+        #expect(delivered.count == before + 1)
+        let offline = try #require(delivered.last)
+        #expect(offline.kind == "broadcast" && offline.event == "update")
+        #expect(offline.content["attention"] as? String == "offline")
+        #expect(offline.aps["timestamp"] as? Int == Int((t0 + 120).timeIntervalSince1970))
+        await c.noReport(now: t0 + 175)
+        #expect(await sender.sent.count == delivered.count)
+        await sender.failNextBroadcast()
+        await c.progress(job, now: t0 + 180)
+        #expect(await sender.sent.count == delivered.count)
+        await c.progress(job, now: t0 + 190)
+        let clear = try #require(await sender.sent.last)
+        #expect(clear.kind == "broadcast" && clear.content["attention"] == nil)
+        #expect(clear.content["endsAt"] != nil && clear.request.priority == 10)
+        #expect(await sender.sent.count == delivered.count + 1)
+    }
+
+    @Test func onlyLatestAttentionCanRetryOnAnActiveChannel() async throws {
+        let sender = FakeSender()
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await startJob(sender, store, c)
+        var stopped = try longJob()
+        stopped.gcodeState = .pause
+        stopped.stage = .init(id: 6)
+        await sender.failNextBroadcast()
+        await c.handle(event(.paused, code: "runout"), snapshot: stopped, now: t0 + 10)
+        await c.progress(stopped, now: t0 + 21)
+        let pause = try #require(await sender.sent.last)
+        #expect(pause.content["attention"] as? String == "runout")
+        await sender.failNextBroadcast()
+        stopped.stage = .init(id: 35)
+        await c.progress(stopped, now: t0 + 25)
+        await c.progress(try longJob(), now: t0 + 26)
+        let count = await sender.sent.count
+        await c.progress(try longJob(), now: t0 + 65)
+        #expect(await sender.sent.count == count)
+        #expect(await sender.sent.last?.content["attention"] == nil)
+        await sender.failNextBroadcast()
+        await c.progress(stopped, now: t0 + 75)
+        var done = try longJob()
+        done.gcodeState = .finish
+        await c.handle(event(.finished), snapshot: done, now: t0 + 76)
+        let final = await sender.sent.count
+        await c.noReport(now: t0 + 100)
+        #expect(await sender.sent.count == final)
     }
 
     @Test func faultsReplaceOneAnotherBeforeProgressIsDue() throws {
@@ -98,6 +169,31 @@ extension PushTests {
         job.hms = []
         #expect(new.progress(job, now: t0 + 132).count == 1)
         #expect(new.lastSent?.attention == nil && new.lastSent?.note == nil)
+    }
+
+    @Test(arguments: [0x0300_800C, 0x0300_400C])
+    func retainedErrorDoesNotLeakThroughTheMonitor(code: Int) async throws {
+        let m = Monitor()
+        func report(_ phase: String, task: Int) -> Data {
+            Data(#"{"print":{"command":"push_status","gcode_state":"\#(phase)","task_id":"\#(task)","print_error":\#(code)}}"#.utf8)
+        }
+        _ = await m.receive(report("FAILED", task: 1), at: t0)
+        _ = await m.receive(report("PREPARE", task: 2), at: t0 + 1)
+        let preparing = try #require(await m.snapshot)
+        var planner = ActivityPlanner()
+        _ = planner.handle(event(.started), snapshot: preparing, now: t0 + 1)
+        _ = await m.receive(report("RUNNING", task: 2), at: t0 + 2)
+        _ = await m.receive(report("FAILED", task: 2), at: t0 + 3)
+        let settled = try #require(await m.tick(now: t0 + 14).first)
+        let failed = try #require(await m.snapshot)
+        let local = PrintActivityAttributes.ContentState(failed, now: t0 + 14)
+        #expect(local.phase == .failed && local.note == nil)
+        var restarted = planner
+        _ = restarted.reconcile(failed, now: t0 + 14)
+        _ = planner.handle(settled, snapshot: failed, now: t0 + 14)
+        for last in [planner.lastEnd, restarted.lastEnd] {
+            #expect(last?.content.phase == .failed && last?.content.note == nil)
+        }
     }
 
     @Test func onlyTheCurrentJobCanKeepAShortageEstimate() async throws {

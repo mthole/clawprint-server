@@ -592,9 +592,10 @@ public actor NotificationRelay {
       await dispatch(alert, topic: AlertTopic(event))
       return
     }
-    // These event kinds are standalone notifications in protocol 1. Keep
-    // them that way and send a silent activity update even when muted.
-    if [.resumed, .offlineMidPrint, .filamentShortage].contains(event.kind) {
+    // The relay acknowledges a delivered alert even if a simultaneous
+    // activity broadcast failed. Keep updates independent so they can retry
+    // without re-alerting, including when this phone muted the ordinary push.
+    if case .update = list.first {
       await dispatch(alert, topic: AlertTopic(event))
       for change in list { await publish(change, with: .init(kind: "progress"), now: now) }
       return
