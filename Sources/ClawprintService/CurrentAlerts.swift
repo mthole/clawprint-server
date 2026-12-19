@@ -49,6 +49,17 @@ struct CurrentAlerts: Sendable {
     }
 }
 
+extension PrinterSnapshot {
+    /// Recheck the physical report even if someone dismissed the banner.
+    /// A new automatic cycle can wait. An active dryer must remain stoppable.
+    var blocksAutomaticDrying: Bool {
+        printError != nil || isPrintingWithoutFilament || hms.contains {
+            $0.severity >= .serious && !$0.diagnosticOnly(in: self)
+                && !EventEngine.defaultIgnoredHMS.contains($0.id)
+        }
+    }
+}
+
 /// A browser form can outlive a job, spool or drying cycle. Issue a new,
 /// unguessable version when a relevant state changes, even if it changes back.
 /// Reports of progress, ambient temperature and humidity don't interrupt edits.
@@ -62,6 +73,8 @@ struct ControlState: Equatable, Sendable {
         let color: String?
         let variant: String?
         let measured: Bool
+        let dryingDegrees: Int?
+        let dryingHours: Int?
     }
     struct Unit: Equatable {
         let id: Int
@@ -75,6 +88,7 @@ struct ControlState: Equatable, Sendable {
     let task: String?
     let name: String?
     let lamp: Bool?
+    let blocksAutomaticDrying: Bool
     let units: [Unit]
 
     init(_ p: PrinterSnapshot) {
@@ -82,11 +96,13 @@ struct ControlState: Equatable, Sendable {
         task = p.taskID
         name = p.jobName
         lamp = p.chamberLightOn
+        blocksAutomaticDrying = p.blocksAutomaticDrying
         units = p.ams.map { u in
             Unit(id:u.id,canDry:u.supportsDrying == true,drying:u.drying != nil,target:u.drying?.temperature,hours:u.drying?.hours,
                  bays:u.trays.map { t in
                     Bay(slot:t.id,occupied:t.occupied,tagged:t.tagged,profile:t.profileID,
-                        material:t.type,color:t.color,variant:t.variantID,measured:t.remainPercent != nil)
+                        material:t.type,color:t.color,variant:t.variantID,measured:t.remainPercent != nil,
+                        dryingDegrees:t.dryingDegrees,dryingHours:t.dryingHours)
                  })
         }
     }

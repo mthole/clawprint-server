@@ -93,6 +93,148 @@ struct FilamentTests {
         #expect(b.ui.holds == [0])
     }
 
+    @Test func aHardwareErrorRestartsTheFullHumidityWait() throws {
+        var (p,s,b) = try fixture()
+        let topVent = try #require(HMSEntry(id:"0300_C000_0001_0003"))
+        let airflow = try #require(HMSEntry(id:"0300_C100_0001_0001"))
+        let diagnostic = try #require(HMSEntry(id:"0500_0600_0002_0006"))
+        for t in stride(from:100, through:2050, by:10) {
+            s.at = t
+            if t == 1890 { p.hms = [topVent] }
+            if t == 1950 { p.hms = [airflow] }
+            let result = b.observe(p,s,t)
+            #expect(result.isEmpty)
+        }
+        #expect(b.ui.reasons["0"] == "Waiting for printer error to clear")
+        #expect(b.ui.holds.isEmpty && b.cycles["0"]?.above == nil)
+        // A diagnostic-only report should not block an otherwise healthy unit.
+        let adapter = try #require(HMSEntry(id:"0700_2500_0002_0001"))
+        p.hms = [diagnostic,adapter]
+        for t in stride(from:2060, through:3860, by:10) {
+            s.at = t
+            let result = b.observe(p,s,t)
+            #expect(result.count == (t == 3860 ? 1 : 0))
+        }
+    }
+
+    @Test func errorBeforeAutomaticStartInvalidatesAuthorizationAndStillAllowsStop() async throws {
+        var (p,s,b) = try fixture()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bridge = root.appendingPathComponent("bridge")
+        try FileManager.default.createDirectory(at:bridge, withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        s.at = Int(Date.now.timeIntervalSince1970)
+        b.ui.dryingReady = true
+        b.cycles["0"] = .init(pending:s.at)
+        try JSONEncoder().encode(s).write(to:bridge.appendingPathComponent("source.json"))
+        try JSONEncoder().encode(b).write(to:root.appendingPathComponent("filament.json"))
+        let store = try FilamentStore(directory:root)
+        let command = PrinterCommand.startDrying(ams:0,temperature:55,hours:8)
+        #expect(await store.canStart(command,snapshot:p))
+        let ready = ControlState(p)
+        var empty = p
+        empty.stage = nil
+        empty.activeExtruderID = 0
+        empty.extruders = PrinterSnapshot(report:["device":["extruder":["info":[["id":0,"info":0]]]]]).extruders
+        #expect(empty.isPrintingWithoutFilament)
+        #expect(ControlState(empty) != ready)
+        #expect(await !store.canStart(command,snapshot:empty))
+        var failed = p
+        failed.printError = PrintError(code: 0x0300_8001)
+        #expect(ControlState(failed) != ready)
+        #expect(await !store.canStart(command,snapshot:failed))
+        p.hms = [try #require(HMSEntry(id:"0300_C100_0001_0001"))]
+        #expect(ControlState(p) != ready)
+        #expect(await !store.canStart(command,snapshot:p))
+        let report: JSONValue = ["ams":["ams":[["id":0,"dry_time":58]]]]
+        p.ams = PrinterSnapshot(report:report).ams
+        #expect(HTTPAPI.refusal(for:.stopDrying(ams:0),printer:p,alertTask:nil) == nil)
+    }
+
+    @Test func onlyAnAttemptedStartCanNeedAConfirmationHold() async throws {
+        struct UncertainPublish: Error {}
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let store = try FilamentStore(directory:root,standalone:true,controls:true)
+        let monitor = Monitor()
+        let units: [JSONValue] = [0,1].map { id in
+            ["id":.number(Double(id)), "humidity_raw":25, "info":"10002E03", "dry_time":0,
+             "dry_setting":["dry_temperature":-1,"dry_duration":-1],"dry_sf_reason":[],
+             "tray":[["id":0,"tray_type":"PLA","tray_color":"CAB000FF","drying_temp":55,"drying_time":8,
+                      "tag_uid":"1111111111111111","tray_uuid":"11111111111111111111111111111111"],
+                     ["id":1],["id":2],["id":3]]]
+        }
+        let data: JSONValue = ["print":["command":"push_status","msg":0,"gcode_state":"IDLE",
+            "fun2":"20","ams":["tray_exist_bits":"11","ams":.array(units)]]]
+        await monitor.receive(try data.data(),at:.now)
+        let p = try #require(await monitor.snapshot)
+        let now = Date.now
+        _ = try await store.observe(p,at:now - 1801)
+        var edit = Filament.Edit(.drying,revision:await store.view.revision)
+        edit.enabled = true
+        edit.threshold = 20
+        edit.units = [0,1]
+        try await store.edit(edit,p)
+        for age in stride(from:1800,through:30,by:-30) {
+            let observed = try await store.observe(p,at:now - Double(age))
+            #expect(observed.commands.isEmpty)
+        }
+        let queued = try await store.observe(p,at:now)
+        try #require(queued.commands.count == 2)
+        do {
+            try await store.dispatch(queued, monitor:monitor) { command, allowed in
+                #expect(allowed())
+                #expect(command == .startDrying(ams:0,temperature:55,hours:8))
+                throw UncertainPublish()
+            }
+            Issue.record("Delivery outcome was lost")
+        } catch is UncertainPublish {}
+        let later = try await store.observe(p,at:now + 130)
+        #expect(later.commands.isEmpty)
+        #expect(await store.view.holds == [0])
+    }
+
+    @Test func settingChangesRevokeUnsentAutomaticStarts() async throws {
+        for mode in ["disable", "deselect", "threshold", "stop"] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+            defer { try? FileManager.default.removeItem(at:root) }
+            var (p,_,b) = try fixture()
+            p.ams[0].trays[0].tagged = true
+            p.ams[0].trays[0].dryingDegrees = 55
+            p.ams[0].trays[0].dryingHours = 8
+            try JSONEncoder().encode(b).write(to:root.appendingPathComponent("filament.json"))
+            let store = try FilamentStore(directory:root,standalone:true,controls:true)
+            let now = Date.now
+            for age in stride(from:1800,through:30,by:-30) {
+                let tick = try await store.observe(p,at:now - Double(age))
+                #expect(tick.commands.isEmpty)
+            }
+            let queued = try await store.observe(p,at:now)
+            let command = try #require(queued.commands.first)
+            #expect(await store.canStart(command,snapshot:p))
+            #expect(queued.permits(command))
+            // Another client changes the policy after canStart, before publish.
+            if mode == "stop" {
+                try await store.manualStop(0)
+            } else {
+                var edit = Filament.Edit(.drying,revision:await store.view.revision)
+                edit.enabled = mode != "disable"
+                edit.threshold = mode == "threshold" ? 21 : 20
+                edit.units = mode == "deselect" ? [] : [0]
+                try await store.edit(edit,p)
+            }
+            #expect(!queued.permits(command))
+            try await store.discardUnsent(command,from:queued)
+            let later = try await store.observe(p,at:now + 150)
+            #expect(later.commands.isEmpty)
+            let view = await store.view
+            #expect(view.holds == (mode == "stop" ? [0] : []))
+            #expect(view.history.allSatisfy { !$0.note.contains("unconfirmed") })
+        }
+    }
+
     @Test func noDryingOnMissingDataOrCompetingOwner() throws {
         for reason in 0..<9 {
             var (p,s,b) = try fixture()

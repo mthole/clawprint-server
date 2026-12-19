@@ -124,10 +124,11 @@ struct FilamentBook: Codable, Equatable, Sendable {
                 commands.append(.setMaterial(change))
             }
         }
+        let blocked = p.blocksAutomaticDrying
         for unit in p.ams {
             let key = String(unit.id)
             var cycle = cycles[key] ?? Cycle()
-            let result = evaluate(unit, fresh, &cycle)
+            let result = evaluate(unit, fresh, &cycle, blocked: blocked)
             ui.reasons[key] = result.0
             if let command = result.1 { commands.append(command) }
             cycles[key] = cycle
@@ -215,7 +216,8 @@ struct FilamentBook: Codable, Equatable, Sendable {
         log("Automatic drying held after stop request")
     }
 
-    private mutating func evaluate(_ unit: AMSUnit, _ source: FilamentSource?, _ cycle: inout Cycle) -> (String, PrinterCommand?) {
+    private mutating func evaluate(_ unit: AMSUnit, _ source: FilamentSource?, _ cycle: inout Cycle,
+                                   blocked: Bool) -> (String, PrinterCommand?) {
         if unit.drying != nil {
             if cycle.pending != nil { log("\(unit.displayName) · Auto-dry confirmed after 30 min above \(ui.threshold)%") }
             cycle = Cycle(active:true)
@@ -240,6 +242,7 @@ struct FilamentBook: Codable, Equatable, Sendable {
         guard unit.supportsDrying == true else { return wait("No dryer reported") }
         guard ui.dryingOwned, ui.autoDry, ui.units.contains(unit.id) else { return wait("Manual only") }
         guard !ui.holds.contains(unit.id) else { return wait("Held after stop") }
+        guard !blocked else { return wait("Waiting for printer error to clear") }
         guard let source else { return wait("Waiting for material data") }
         guard source.dryingFree else { return wait("Managed by Home Assistant") }
         guard let h = unit.humidityPercent, (1...100).contains(h) else { return wait("Waiting for humidity") }

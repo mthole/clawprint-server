@@ -1,6 +1,6 @@
 services:
   fixture:
-    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.7.0}
+    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.7.1}
     pull_policy: never
     healthcheck: {disable: true}
     entrypoint: ["python3", "/fixture.py"]
@@ -30,7 +30,7 @@ services:
 
   fixture-b:
     profiles: [twin]
-    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.7.0}
+    image: clawprint-server:${CLAWPRINT_IMAGE_TAG:-0.7.1}
     pull_policy: never
     healthcheck: {disable: true}
     entrypoint: ["python3", "/fixture.py"]

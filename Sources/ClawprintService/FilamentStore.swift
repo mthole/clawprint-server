@@ -116,6 +116,20 @@ public actor FilamentStore {
     private let file: URL
     private let bridge: URL
     private var book: FilamentBook
+    private var dryingPolicy = Monitor.Revision()
+
+    public struct Observation: Sendable {
+        public let commands: [PrinterCommand]
+        public let confirmed: [String]
+        public let alert: PrinterEvent?
+        fileprivate let at: Int
+        fileprivate let policy: Monitor.Revision
+
+        func permits(_ command: PrinterCommand) -> Bool {
+            if case .startDrying = command { return policy.current() }
+            return true
+        }
+    }
     private var lastMirror = 0
     private var sample: Int?
     private var latest: FilamentSource?
@@ -214,6 +228,15 @@ public actor FilamentStore {
     }
 
     private func commit(_ next: FilamentBook) throws {
+        // A policy edit does not change the monitor's printer revision.
+        // Revoke the old authority before writing so a concurrent send
+        // cannot race a user who opted out, stopped, or changed a roll.
+        if next.ui.autoDry != book.ui.autoDry || next.ui.threshold != book.ui.threshold
+            || next.ui.units != book.ui.units || next.ui.holds != book.ui.holds
+            || next.ui.rolls != book.ui.rolls || next.dryingApprovals != book.dryingApprovals {
+            dryingPolicy.end()
+            dryingPolicy = Monitor.Revision()
+        }
         try JSONEncoder().encode(next).write(to:file,options:.atomic)
         book = next
     }
@@ -247,7 +270,7 @@ public actor FilamentStore {
         try commit(next)
     }
 
-    public func observe(_ p: PrinterSnapshot, at date: Date = .now, events: [PrinterEvent] = []) throws -> (commands: [PrinterCommand], confirmed: [String], alert: PrinterEvent?) {
+    public func observe(_ p: PrinterSnapshot, at date: Date = .now, events: [PrinterEvent] = []) throws -> Observation {
         let now = Int(date.timeIntervalSince1970)
         var next = book
         let source: FilamentSource?
@@ -282,7 +305,46 @@ public actor FilamentStore {
                 lastMirror = now
             }
         }
-        return (commands, confirmed, alert)
+        return Observation(commands: commands, confirmed: confirmed, alert: alert, at: now, policy: dryingPolicy)
+    }
+
+    /// Treat an unknown publish outcome differently from the rest of a batch
+    /// that never reached the connection. Only the former needs a hold.
+    func dispatch(_ observed: Observation, monitor: Monitor,
+                  send: @Sendable (PrinterCommand, @Sendable () -> Bool) async throws -> Void) async throws {
+        for (offset, command) in observed.commands.enumerated() {
+            let report = await monitor.report
+            guard let current = report.printer, report.recent(at: .now, within: 12),
+                  canStart(command, snapshot: current), observed.permits(command),
+                  let lease = try? await monitor.checkVersion(report.version, reserve: false) else {
+                try discardUnsent(command, from: observed)
+                continue
+            }
+            do {
+                try await send(command) { lease.current && observed.permits(command) }
+            } catch is PrinterConnection.NotConnected {
+                // A local refusal happened before MQTT publish.
+                try discardUnsent(command, from: observed)
+            } catch {
+                for unsent in observed.commands.dropFirst(offset + 1) {
+                    try discardUnsent(unsent, from: observed)
+                }
+                throw error
+            }
+        }
+    }
+
+    /// Only for a known pre-publish refusal. An uncertain MQTT outcome
+    /// keeps the pending marker and the existing hold on timeout.
+    func discardUnsent(_ command: PrinterCommand, from observation: Observation) throws {
+        guard case let .startDrying(id, _, _, _) = command,
+              observation.commands.contains(command),
+              book.cycles[String(id)]?.pending == observation.at else { return }
+        var next = book
+        next.cycles[String(id)]?.pending = nil
+        next.cycles[String(id)]?.above = nil
+        next.ui.reasons[String(id)] = "Start skipped after a status change"
+        try commit(next)
     }
 
     public func canStart(_ command: PrinterCommand, snapshot p: PrinterSnapshot) -> Bool {
@@ -297,7 +359,8 @@ public actor FilamentStore {
         }
         let observation = standalone ? latest : try? JSONDecoder().decode(FilamentSource.self, from: Data(contentsOf:bridge.appendingPathComponent("source.json")))
         if standalone && (!controls || !book.ui.dryingReady) { return false }
-        guard case let .startDrying(id,t,h,_) = command, let u = p.ams.first(where: { $0.id == id }),
+        guard case let .startDrying(id,t,h,_) = command, !p.blocksAutomaticDrying,
+              let u = p.ams.first(where: { $0.id == id }),
               u.supportsDrying == true, u.drying == nil, let humidity = u.humidityPercent, humidity > book.ui.threshold,
               book.ui.dryingReady, book.ui.autoDry, book.ui.units.contains(id), !book.ui.holds.contains(id),
               book.cycles[String(id)]?.pending != nil,

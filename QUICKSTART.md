@@ -1,6 +1,6 @@
 # Clawprint for Bambu Lab printers
 
-**New installation?** Start at [Install](#install). **Already running Clawprint?** Use the [0.7.0 upgrade instructions](https://github.com/mthole/clawprint-server/blob/v0.7.0/README.md#upgrade) to keep your pairing, video settings and spool balances. Run `./clawprint prepare` in the new folder to download the image before stopping the old server.
+**New installation?** Start at [Install](#install). **Already running Clawprint?** Use the [0.7.1 upgrade instructions](https://github.com/mthole/clawprint-server/blob/v0.7.1/README.md#upgrade) to keep your pairing, video settings and spool balances. Run `./clawprint prepare` in the new folder to download the image before stopping the old server.
 
 Monitor a Bambu Lab printer in LAN Only mode on your iPhone and in a browser. Add the camera, spool balances and drying status to Home Assistant with its own read-only account. The Linux server runs on your network and uses the printer’s LAN access code.
 
@@ -179,7 +179,7 @@ Run `./clawprint devices` to list device IDs and pairing dates in UTC. Generate 
 For pause, stop and AMS control, some firmware, including on the H2C, needs **LAN Only → Developer Mode** in addition to the Clawprint controls setting. This relaxes [Bambu’s authorization checks](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) for local software. Use only on a trusted network. Optional file access can also depend on firmware permissions. Editing a local balance, viewing history and receiving alerts require no printer control privileges.
 
 - `./clawprint controls on` allows **every paired phone and editor browser** to send supported printer commands. Review `./clawprint devices` and `./clawprint viewers` first. To block them, run `./clawprint controls off`.
-- Automatic drying starts disabled. Only units with drying capability offer heating controls. An ordinal humidity level (1–5) cannot trigger drying. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
+- Automatic drying starts disabled. Only units with drying capability offer heating controls. An ordinal humidity level (1–5) cannot trigger drying. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. A print error, a serious hardware alert or an empty extruder during printing resets that wait. Dismissing an alert leaves the underlying condition in place. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
 - To track a roll that lacks a printer estimate, tap it and enter the original net weight and current balance. For optional print file estimates, run `./clawprint usage on`, then enable deductions in **Filament & drying**. TCP 990 and passive FTPS data connections must work from the Docker host. A shortage check needs a matching slice, plate and tray mapping. A deduction also needs a successful finish and an unchanged roll or a [confirmed replacement](#after-a-runout). For [internal storage](#prints-on-internal-storage) you can supply an estimate from Studio. Missing or ambiguous usage is held for review. This feature is experimental. Compare estimated usage with the slicer before relying on it. Choose one inventory system for deductions.
 
 Changing server options restarts the relay briefly. Do this between jobs. These commands never intentionally stop a print.
@@ -226,7 +226,7 @@ Leave that terminal open. The helper checks new local Studio slices, waits for a
 Once the print has started, run this on the computer with the original sliced file. Replace the folder with the directory containing your server’s installer or development checkout. Include the destination ID for a multi-printer server.
 
 ```sh
-python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.7.0 && ./clawprint import-slice'
+python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.7.1 && ./clawprint import-slice'
 ```
 
 On a Mac you can omit the filename to try Studio’s open session. For a local slice on the server, use `python3 scripts/studio.py /path/to/plate.gcode.3mf | ./clawprint import-slice` in the installer folder.

@@ -134,6 +134,26 @@ def check():
     wait(editor,lambda d:d["editor"]["profiles"])
     profile = status(editor)["editor"]["profiles"][0]["code"]
     send("material",unit=128,slot=1,profile=profile,color="aa22ff")
+    # Idle AMS 2 Pro without a saved cycle. A hardware change after
+    # preview must revoke the ticket, even if all the trays stay the same.
+    def idle_ams(model):
+        update(gcode_state="IDLE", hms=[], fun2="20", ams={
+            "tray_exist_bits":"1", "ams":[{
+                "id":"0", "info":model, "dry_time":0, "dry_sf_reason":[],
+                "dry_setting":{"dry_temperature":-1,"dry_duration":-1},
+                "humidity_raw":25, "tray":[{"id":0,"tray_type":"PLA","tray_color":"0F9085FF"}],
+            }],
+        })
+    idle_ams("11001E03")
+    wait(editor, lambda d: len(d["printer"]["units"]) == 1 and d["printer"]["units"][0]["canDry"])
+    assert stack.state(viewers.pin, phone)["printer"]["ams"][0]["supportsDrying"]
+    ticket = prepare(editor, "startDrying", unit=0, temperature=45, hours=4)
+    idle_ams("11001E02")
+    wait(editor, lambda d: not d["printer"]["units"][0]["canDry"])
+    fetch("/watch/edit/confirm", write, 409, ticket)
+    prepare(editor, "startDrying", 409, unit=0, temperature=45, hours=4)
+    print("PASS • switching an idle Pro to AMS Lite revokes the heating confirmation", flush=True)
+
     sent = [json.loads(line) for line in compose("exec","-T","fixture","cat","/tmp/test-commands.jsonl").splitlines()]
     assert [c["command"] for c in sent] == ["pause","resume","stop","ledctrl","ams_filament_drying",
                                             "ams_filament_drying","ams_filament_setting"]

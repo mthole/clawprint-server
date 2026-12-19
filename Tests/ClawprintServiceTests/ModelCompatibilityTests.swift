@@ -25,6 +25,30 @@ struct ModelCompatibilityTests {
         #expect(await !m.ready)
     }
 
+    @Test func idleProCanBeReviewedButOrdinaryAMSCannotBeHeated() async throws {
+        let raw = #"{"print":{"command":"push_status","msg":0,"gcode_state":"FINISH","fun2":"00000020","ams":{"tray_exist_bits":"1","ams":[{"id":"0","info":"11001E03","dry_time":0,"dry_sf_reason":[],"dry_setting":{"dry_duration":-1,"dry_temperature":-1},"humidity_raw":25,"tray":[{"id":0,"tray_type":"PLA"}]}]}}}"#
+        let (api,root) = try APITests().make(.init())
+        defer { try? FileManager.default.removeItem(at:root) }
+        await api.monitor.receive(Data(raw.utf8),at:.now)
+        let p = try #require(await api.monitor.snapshot)
+        let start = PrinterCommand.startDrying(ams:0,temperature:45,hours:4)
+        #expect(p.ams.first?.drying == nil)
+        #expect(HTTPAPI.refusal(for:start,printer:p,alertTask:nil) == nil)
+        #expect(HTTPAPI.refusal(for:.startDrying(ams:0,temperature:85,hours:4),printer:p,alertTask:nil) != nil)
+        let view = await ViewerStatus(api,role:.editor)
+        #expect(view.printer?.units.first?.canDry == true)
+        let v = await api.monitor.report.version
+        let cmd = try EditorTests().action("startDrying",v,#","unit":0,"temperature":45,"hours":4"#)
+        _ = try await cmd.plan(api)
+        let lease = try await api.monitor.checkVersion(v,reserve:true)
+        let ordinary = raw.replacingOccurrences(of:"11001E03",with:"11001E01")
+        await api.monitor.receive(Data(ordinary.utf8),at:.now)
+        #expect(!lease.current)
+        let next = try #require(await api.monitor.snapshot)
+        #expect(HTTPAPI.refusal(for:start,printer:next,alertTask:nil) != nil)
+        await #expect(throws:InventoryConflict.self) { try await cmd.plan(api) }
+    }
+
     @Test func noHeatOrLightWithoutMatchingHardware() async throws {
         let raw = Data(#"{"print":{"command":"push_status","msg":0,"nozzle_temper":199,"gcode_state":"RUNNING","ams":{"tray_exist_bits":"1","ams":[{"id":"0","humidity":"2","dry_time":0,"dry_setting":{"dry_duration":0,"dry_temperature":0},"tray":[{"id":0,"tray_type":"PLA"}]}]}}}"#.utf8)
         let (api,root) = try APITests().make(.init())
@@ -84,6 +108,20 @@ struct ModelCompatibilityTests {
         bytes.setInteger(UInt8(0), at: wire.count-1)
         #expect(throws: PrinterFrames.Failure.self) { try PrinterFrames.frame(&bytes) }
     }
+    @Test func changingOnlyTheTrayDryingPresetRevokesTheCommand() async throws {
+        let monitor = Monitor()
+        let raw = #"{"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","ams":{"tray_exist_bits":"1","ams":[{"id":0,"dry_time":0,"tray":[{"id":0,"tray_type":"PLA","drying_temp":55,"drying_time":8}]}]}}}"#
+        for field in [#","drying_temp":55"#, #","drying_time":8"#] {
+            await monitor.receive(Data(raw.utf8),at:.now)
+            let version = await monitor.report.version
+            let lease = try await monitor.checkVersion(version,reserve:false)
+            #expect(lease.current)
+            let changed = raw.replacingOccurrences(of:field,with:"")
+            await monitor.receive(Data(changed.utf8),at:.now)
+            #expect(!lease.current)
+        }
+    }
+
     @Test func losingDryerSupportInvalidatesAPendingCommand() async throws {
         let monitor = Monitor()
         let flat = #"{"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","ams":{"tray_exist_bits":"1","ams":[{"id":0,"dry_time":0,"tray":[{"id":0,"tray_type":"PLA"}]}]}}}"#

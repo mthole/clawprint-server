@@ -11,7 +11,7 @@
 > [!NOTE]
 > **The installer includes the web dashboard.** Start in your browser right away. The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation and iOS 27 or later. Use Clawprint 0.2 build 9 or later for multiple printers and Lock Screen warnings.
 
-**Already using Clawprint?** [Upgrade to 0.7.0](#upgrade) between prints. Keep the same pairing. A single printer opens directly. One Linux server can also monitor [up to four compatible printers](#add-another-printer).
+**Already using Clawprint?** [Upgrade to 0.7.1](#upgrade) between prints. Keep the same pairing. A single printer opens directly. One Linux server can also monitor [up to four compatible printers](#add-another-printer).
 
 ## How it works
 
@@ -40,13 +40,13 @@ For [optional notifications](SECURITY.md#optional-notifications), the server sen
 
 Install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). Check that `docker info` and `docker compose version` work on the server. You’ll also need `curl`, `tar` and `sha256sum`.
 
-In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.7.0/clawprint-0.7.0.tar.gz) automatically selects the right image for your CPU.
+In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.7.1/clawprint-0.7.1.tar.gz) automatically selects the right image for your CPU.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.7.0/clawprint-0.7.0.tar.gz -o clawprint-0.7.0.tar.gz &&
-echo '1ca2a7bdd3d4c74f85e565e3edec84a3ec5a921d5098f4adbac74fd1b6b17b90  clawprint-0.7.0.tar.gz' | sha256sum -c - &&
-tar -xzf clawprint-0.7.0.tar.gz &&
-cd clawprint-0.7.0
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.7.1/clawprint-0.7.1.tar.gz -o clawprint-0.7.1.tar.gz &&
+echo '65e9d65c4a9b9eb1ef20b14a3df8580b7523b09cc7de6b25cdd0934205a9cfc1  clawprint-0.7.1.tar.gz' | sha256sum -c - &&
+tar -xzf clawprint-0.7.1.tar.gz &&
+cd clawprint-0.7.1
 ```
 
 ### 2. Start the server
@@ -171,7 +171,11 @@ Choose automatic deductions separately in **Filament & drying** on the phone. Cl
 
 **Already paired? Keep the app installed.** Upgrade the server on the same Linux host, then update Clawprint in TestFlight. Keep the original installer folder and Docker volumes. Skip `setup`, `pair` and `rotate`.
 
-These commands are for the standard 0.1–0.6 installer with the default `clawprint` project. If you changed Compose, use a different project name or run a development build, review [the migration notes](ARCHITECTURE.md#moving-from-060) first.
+These commands cover standard installs from 0.1 through 0.7.0 with the default `clawprint` project. If you changed Compose, use a different project name or run a development build, review [the migration notes](ARCHITECTURE.md#moving-from-060) first.
+
+**Using automatic drying?** Server 0.7.1 recognizes idle AMS 2 Pro units that 0.7.0 could miss. If you enabled auto-dry, an eligible unit can start after a fresh 30 minutes above your threshold. Existing holds stay in place. Check **… → Filament & drying → Auto-dry** before switching, and review each selected unit after reconnecting.
+
+If your old version hides the unit and you want to keep heating off, turn off Auto-dry before upgrading. If the whole Auto-dry tab is missing, you can run `./clawprint controls off` in the old folder between prints. This restarts monitoring, disables controls for all printers and clears automatic drying and queued profile changes. Re-enable only the features you want after the upgrade.
 
 ### 1. Download while the old server runs
 
@@ -182,11 +186,11 @@ Open a terminal **inside your current Clawprint folder**, where `./clawprint sta
   set -eu
   test -f .env && test -x ./clawprint || { echo "Open your current Clawprint folder first."; exit 1; }
   cd ..
-  test ! -e clawprint-0.7.0 || { echo "The new folder already exists. Check it before continuing."; exit 1; }
-  curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.7.0/clawprint-0.7.0.tar.gz -o clawprint-0.7.0.tar.gz
-  echo '1ca2a7bdd3d4c74f85e565e3edec84a3ec5a921d5098f4adbac74fd1b6b17b90  clawprint-0.7.0.tar.gz' | sha256sum -c -
-  tar -xzf clawprint-0.7.0.tar.gz
-  ./clawprint-0.7.0/clawprint prepare
+  test ! -e clawprint-0.7.1 || { echo "The new folder already exists. Check it before continuing."; exit 1; }
+  curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.7.1/clawprint-0.7.1.tar.gz -o clawprint-0.7.1.tar.gz
+  echo '65e9d65c4a9b9eb1ef20b14a3df8580b7523b09cc7de6b25cdd0934205a9cfc1  clawprint-0.7.1.tar.gz' | sha256sum -c -
+  tar -xzf clawprint-0.7.1.tar.gz
+  ./clawprint-0.7.1/clawprint prepare
 )
 ```
 
@@ -198,7 +202,7 @@ Wait for the printer and any drying cycles to finish. Close open editors. In the
 (
   set -eu
   umask 077
-  new=../clawprint-0.7.0
+  new=../clawprint-0.7.1
   test -f .env && test -x "$new/clawprint" && test ! -e "$new/.env" || { echo "Check the old and new folders."; exit 1; }
   server=$(docker compose --env-file .env -f compose.yaml ps -q server)
   test -n "$server" || { echo "The old server needs to be running."; exit 1; }
@@ -207,11 +211,11 @@ Wait for the printer and any drying cycles to finish. Close open editors. In the
   docker volume inspect clawprint_data clawprint_printer >/dev/null
   "$new/clawprint" prepare
   cp -p .env "$new/.env"
-  backup=$(mktemp -d ./before-0.7.0.XXXXXX)
+  backup=$(mktemp -d ./before-0.7.1.XXXXXX)
   ./clawprint stop
   docker run --rm --network none --read-only --entrypoint tar \
     -v clawprint_data:/data:ro -v clawprint_printer:/printer:ro \
-    clawprint-server:0.7.0 -C / -czf - data printer > "$backup/volumes.tar.gz"
+    clawprint-server:0.7.1 -C / -czf - data printer > "$backup/volumes.tar.gz"
   tar -tzf "$backup/volumes.tar.gz" >/dev/null
   echo "Backup verified in $backup"
   cd "$new"
@@ -227,7 +231,7 @@ Wait for the printer and any drying cycles to finish. Close open editors. In the
 2. If you use alerts, open **… → Settings → Notifications** and tap **Send Test Notification**. Check that Live Activities are enabled in iPhone Settings. The next print starts the Live Activity.
 3. Refresh any open dashboards. Existing Home Assistant connections keep the original printer. The [0.2 integration](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0) is optional for one printer.
 
-**Use the new directory from now on.** From the same terminal, run `cd ../clawprint-0.7.0`. Keep the previous folder and backup until everything checks out.
+**Use the new directory from now on.** From the same terminal, run `cd ../clawprint-0.7.1`. Keep the previous folder and backup until everything checks out.
 
 **If a step fails**, stop at the first error. A camera-only failure can mean video is disabled. If the new server has started, **do not start the old version against migrated data**. See [recovery](ARCHITECTURE.md#restoring-a-pre-upgrade-backup) before changing inventory or starting a print.
 
@@ -257,7 +261,9 @@ Start Docker Engine on the Linux server. Check that `docker info` and `docker co
 <details>
 <summary>No recent printer status</summary>
 
-Check the two IPs, printer serial, LAN access code and printer settings. Run `./clawprint setup` again to correct the same printer’s settings.
+Run `./clawprint doctor` and check the printer’s LAN address. If another device can still reach the printer, run `ip route get PRINTER_IP` on the Linux host, replacing `PRINTER_IP` with the printer’s address. An unexpected `br-…` interface can mean a Docker network overlaps your printer’s subnet. Check the owning project’s network settings before changing anything. Once the route is restored, Clawprint reconnects automatically.
+
+For a new installation, check both IPs, the printer serial, LAN access code and printer settings. Run `./clawprint setup` again only to correct the same printer’s settings.
 
 </details>
 
@@ -345,7 +351,7 @@ Run the Docker tests one at a time on a development machine with an available Do
 
 The two-printer test uses identical names and jobs, different video sources, a forced reconnect and a restart. For the optional browser test, make `playwright-core` available to Node, set `CHROME_PATH` to Chromium and run `python3 Tests/Smoke/test_browser.py`. Run `CLAWPRINT_MIXED=1 python3 Tests/Smoke/test_browser.py` for an A1-style camera and an H-series camera on the same dashboard. These checks use isolated Compose projects, synthetic printer reports and disposable volumes.
 
-With the 0.6.0 image available locally, run `python3 Tests/Smoke/test_upgrade.py --from-version 0.6.0` to check that the current release retains phone pairing and leaves notifications off until enabled.
+With the 0.7.0 image available locally, run `python3 Tests/Smoke/test_upgrade.py --from-version 0.7.0` to check that the current release retains phone pairing and leaves notifications off until enabled.
 
 With `clawprint-server:0.4.0` and your development image available locally, run `python3 Tests/Smoke/test_swap_upgrade.py` to test a mid-print upgrade. It confirms a previously saved replacement in the web editor, restarts the test server and verifies that repeated finish reports deduct the post-swap amount just once.
 

@@ -76,7 +76,7 @@ def first_printer():
 def mixed(test_tls=False):
     assert t.PROJECT.startswith("clawprint-test-") and t.HOST == "127.0.0.1"
     # Verify the release image before mounting any simulated certificates.
-    tag = t.ENV.get("CLAWPRINT_IMAGE_TAG", "0.7.0")
+    tag = t.ENV.get("CLAWPRINT_IMAGE_TAG", "0.7.1")
     digest = subprocess.check_output([
         "docker", "run", "--rm", "--pull=never", "--network=none", "--entrypoint", "/usr/bin/sha256sum",
         f"clawprint-server:{tag}", "/app/ClawprintServer_ClawprintService.resources/PrinterRoots.pem"

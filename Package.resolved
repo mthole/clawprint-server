@@ -1,5 +1,5 @@
 {
-  "originHash" : "a057544abe3ba776b8fdcbfb634adb57e88a265534f385c9b3fd6f28adf475c1",
+  "originHash" : "890b6d53192a6ca345ad2f50f649ab07cd4789c9ba16ec335f1370a58006ea4b",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -15,7 +15,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mthole/BambuKit.git",
       "state" : {
-        "revision" : "4745dbf1937cf05d4785c9c574d390f3f932e0b6"
+        "revision" : "4ccc64c9d44000c08f0691a9b1a6093eea83d94f"
       }
     },
     {

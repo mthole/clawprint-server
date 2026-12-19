@@ -310,12 +310,10 @@ struct PrinterRuntime: Sendable {
                         let changes = try await filament.observe(p,events:recent)
                         if let alert = changes.alert { await monitor.reportShortage(alert) }
                         for unit in changes.confirmed { relay?.submit(.drying); pushes?.submit(.drying(unit)) }
-                        for command in changes.commands where controls {
-                            let report = await monitor.report
-                            guard let current = report.printer, report.recent(at: .now, within: 12),
-                                  await filament.canStart(command, snapshot: current),
-                                  let lease = try? await monitor.checkVersion(report.version, reserve: false) else { continue }
-                            try await connection.send(command) { lease.current }
+                        if controls && !changes.commands.isEmpty {
+                            try await filament.dispatch(changes, monitor: monitor) { command, authorized in
+                                try await connection.send(command, authorized: authorized)
+                            }
                         }
                     } catch { logger.error("Unable to persist filament state or request drying") }
                 }
