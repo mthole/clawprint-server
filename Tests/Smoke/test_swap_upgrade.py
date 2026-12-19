@@ -16,7 +16,7 @@ from test_accounting import BAY, until
 
 def check():
     env, compose = stack.ENV, stack.compose
-    current = env.get("CLAWPRINT_IMAGE_TAG", "0.7.0-dev")
+    current = env.get("CLAWPRINT_IMAGE_TAG", "0.7.0")
     env.update(CLAWPRINT_IMAGE_TAG="0.4.0", CLAWPRINT_TEST_STORAGE="1", CLAWPRINT_USAGE="1", CLAWPRINT_RELAY="0")
     compose("run", "--rm", "--no-deps", "-T", "server", "init", data=secrets.token_hex(4).encode())
     compose("up", "-d", "--wait", "--wait-timeout", "90")

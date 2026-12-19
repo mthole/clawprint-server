@@ -6,7 +6,7 @@ from test_stack import ENV, authorize, code, compose, request, state
 
 
 def check_upgrade(previous):
-    current_image = ENV.get("CLAWPRINT_IMAGE_TAG", "0.7.0-dev")
+    current_image = ENV.get("CLAWPRINT_IMAGE_TAG", "0.7.0")
     ENV.update(CLAWPRINT_IMAGE_TAG=previous, CLAWPRINT_RELAY="1")
     compose("run", "--rm", "--no-deps", "-T", "server", "init", data=secrets.token_hex(4).encode())
     compose("up", "-d", "--wait", "--wait-timeout", "90")

@@ -20,6 +20,7 @@ case "$1 $2" in
     "load --input") test "$(cat "$3")" = "sample-image" && touch loaded ;;
     "compose version") exit 0 ;;
     "compose --env-file")
+        test -z "${FORBID_COMPOSE:-}"
         case "$4 $6" in
             "-f config") exit 0 ;;
             "-f run") cat >/dev/null ;;
@@ -44,6 +45,23 @@ exit 1
 
 
 class InstallerTests(unittest.TestCase):
+    def test_prepare_downloads_before_downtime_without_setup(self):
+        with tempfile.TemporaryDirectory(prefix="clawprint upgrade ") as root:
+            cwd = Path(root)
+            shutil.copy(SOURCE, cwd)
+            for name, script in (("docker", DOCKER), ("curl", CURL)):
+                (cwd / name).write_text(script)
+                (cwd / name).chmod(0o755)
+            digest = hashlib.sha256(b"sample-image").hexdigest()
+            (cwd / "SHA256SUMS").write_text(f"{digest}  clawprint-linux-arm64.tar.gz\n")
+            env = {"PATH": f"{cwd}:/usr/bin:/bin:/usr/sbin:/sbin", "TEST_ARCH": "aarch64", "FORBID_COMPOSE": "1"}
+            for arguments, ok in ((["prepare", "extra"], False), (["prepare"], True), (["prepare"], True)):
+                result = subprocess.run(["./clawprint", *arguments], cwd=root, env=env,
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=8)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual((cwd / "loaded").exists(), ok)
+                self.assertFalse((cwd / ".env").exists())
+
     def install(self, docker_arch, arch, valid=True):
         with tempfile.TemporaryDirectory(prefix="clawprint test ") as root:
             cwd = Path(root)

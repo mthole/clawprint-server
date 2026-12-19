@@ -2,7 +2,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
-version=0.7.0-dev
+version=0.7.0
 release="https://github.com/mthole/clawprint-server/releases/download/v$version"
 export CLAWPRINT_IMAGE_TAG="$version"
 image="clawprint-server:$version"
@@ -41,6 +41,7 @@ Clawprint for Bambu Lab printers on Linux
   ./clawprint controls on|off     Permit or block printer commands from paired phones
   ./clawprint notifications on|off  Allow or block optional hosted alerts for all phones
   ./clawprint usage on|off        Allow local print file accounting via FTPS
+  ./clawprint prepare             Fetch the server image without changing running services
   ./clawprint start|stop|status   Manage the Docker containers
   ./clawprint rotate              Replace the certificate and unpair all devices
   ./clawprint build               Build from the full source checkout
@@ -91,7 +92,7 @@ prepare_image() {
 start() {
     prepare_image
     compose up --detach --wait --wait-timeout 90 --force-recreate
-    echo "Check the connection with ./clawprint doctor --camera. Run ./clawprint web for a browser or ./clawprint pair for an iPhone."
+    echo "Check the connection with ./clawprint doctor --camera. Existing pairings reconnect automatically. For a new device, use ./clawprint web or ./clawprint pair."
 }
 suggest_host() {
     if command -v ip >/dev/null; then
@@ -251,6 +252,11 @@ printers() {
     operator printers list
 }
 case "$1" in
+    prepare)
+        [ "$#" -eq 1 ] || fail "Use ./clawprint prepare without arguments."
+        prepare_image
+        echo "Clawprint $version ($arch) is ready. No services were changed."
+        exit;;
     setup) setup; exit;;
     build) [ -f Dockerfile ] || fail "Download the source repository to build from source."
         docker build -t "$image" .; exit;;

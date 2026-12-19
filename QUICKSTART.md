@@ -1,6 +1,6 @@
 # Clawprint for Bambu Lab printers
 
-**Already have the installer?** Start at [Install](#install). For the 0.7 development preview, use [the preview build instructions](https://github.com/mthole/clawprint-server/tree/feature/multiple-printers#test-the-multi-printer-preview) or a matching preview kit. The [published Linux release](https://github.com/mthole/clawprint-server/blob/main/README.md) supports a single printer.
+**New installation?** Start at [Install](#install). **Already running Clawprint?** Use the [0.7.0 upgrade instructions](https://github.com/mthole/clawprint-server/blob/v0.7.0/README.md#upgrade) to keep your pairing, video settings and spool balances. Run `./clawprint prepare` in the new folder to download the image before stopping the old server.
 
 Monitor a Bambu Lab printer in LAN Only mode on your iPhone and in a browser. Add the camera, spool balances and drying status to Home Assistant with its own read-only account. The Linux server runs on your network and uses the printer’s LAN access code.
 
@@ -73,11 +73,11 @@ If scanning is awkward, maximize Terminal before running the command again. An 8
 
 ## Add a second printer
 
-The preview supports up to four compatible Bambu Lab printers, including mixed models, on one Linux host. Each device pairs once. If it sees just one printer, it opens that printer directly. **All printers** appears when it can see at least two. A tab already showing a printer stays there. A link to a removed or unavailable printer never opens a different camera.
+Clawprint Server 0.7 supports up to four compatible Bambu Lab printers, including mixed models, on one Linux host. Each device pairs once. If it sees just one printer, it opens that printer directly. **All printers** appears when it can see at least two. A tab already showing a printer stays there. A link to a removed or unavailable printer never opens a different camera.
 
 ### From the app or dashboard
 
-1. [Install the server](#install) and connect its first printer. On an existing installation, keep your current pairing. Use the 0.7 preview with the matching app. The original printer is visible to every paired client within its role.
+1. [Install the server](#install) and connect its first printer. On an existing installation, keep your current pairing. Use TestFlight build 8 or later for printer setup. The original printer is visible to every paired client within its role.
 2. **Choose a setup admin once.** Open **… → Settings → Connection** on the paired iPhone. Match the **Device ID** with `./clawprint devices` on the server. Run `./clawprint printers admin PHONE_ID on`, replacing `PHONE_ID` with that ID. The phone can now add printers directly and approve browsers. On an advanced installation with a shared bearer, `proxy` designates everyone who uses that login.
 3. **On iPhone**, choose **… → Settings → Connection → Add printer**. **On the web**, open the gear and choose **Add printer**. On first use, open **Settings → Connection → Approve browser** on the admin phone and enter the eight digits from your own browser. Confirm on the phone. The code expires in five minutes. The approval lasts until browser sign-out, revocation or session expiry.
 4. Enter a display name, the printer’s private IPv4 address, its serial number and LAN access code. Look in the printer’s network settings and device information. Confirm the address before sending the code. Clawprint checks for a matching status report, then opens the printer for viewing. On failure, recheck the details and re-enter the code. A duplicate serial or IP address is rejected.
@@ -121,9 +121,9 @@ Reuse the command with a browser ID such as `web-eed31cd40abe`, an editor ID, or
 
 **Controls and accounting.** The top-level `./clawprint controls on` and `./clawprint usage on` switches affect the original printer and set the maximum access for the installation. For each additional machine, you must also opt in with `./clawprint printers controls 2a4c181e on` or `./clawprint printers usage 2a4c181e on`. Turning a top-level switch off blocks that feature everywhere. Turning it back on restores existing per-printer choices. Configure drying and deductions separately on the printer’s own screen. Settings and connection changes briefly restart monitoring for all printers.
 
-**On the phone and web.** The star in All printers marks your favorite, and the phone widget follows that choice. Each browser tab keeps its own printer. In the matching iPhone preview, choose which additional printers can send updates.
+**On the phone and web.** The star in All printers marks your favorite, and the phone widget follows that choice. Each browser tab keeps its own printer. In TestFlight build 8 or later, choose which additional printers can send updates.
 
-**Home Assistant.** Grant its existing reader access to each additional printer and use the [multi-printer integration](https://github.com/mthole/clawprint-homeassistant/tree/feature/multiple-printers). It keeps the original entities and adds devices as they appear. For a camera-only reader, grant its ID (for example `camera-homeassistant`), run `./clawprint printers list --full` and use `/live/printers/UUID/stream.ts` and `/live/printers/UUID/frame.jpeg` on the same HTTPS origin. Replace `UUID` with the entire ID. Keep the existing Basic credentials in their dedicated fields.
+**Home Assistant.** Grant its existing reader access to each additional printer and use the [multi-printer integration](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0). It keeps the original entities and adds devices as they appear. For a camera-only reader, grant its ID (for example `camera-homeassistant`), run `./clawprint printers list --full` and use `/live/printers/UUID/stream.ts` and `/live/printers/UUID/frame.jpeg` on the same HTTPS origin. Replace `UUID` with the entire ID. Keep the existing Basic credentials in their dedicated fields.
 
 **Retiring a printer.** Choose `disable` for a temporary pause. `./clawprint printers remove 2a4c181e` permanently retires that ID and its grants. Local history stays on disk. Re-adding a removed machine starts a new history and requires new grants. Neither command stops a print or a dryer. Check the physical machine first. Legacy links always refer to the original printer and become unavailable when it is disabled or removed.
 
@@ -141,18 +141,20 @@ The default is read-only **for the printer**. Paired phones and editor browsers 
 
 The server works locally with alerts off. For optional push alerts and Live Activities, use this server release and Clawprint **0.2 build 4** or newer. [Upgrade both sides](https://github.com/mthole/clawprint-server/blob/main/README.md#upgrade) if you used the previous beta. Set this up separately for each iPhone.
 
-1. Connect to home Wi-Fi. Accept the offer after scanning your code, or go to **… → Settings → Print notifications**. Allow notifications in the iOS prompt.
+1. Connect to home Wi-Fi. Accept the offer after scanning your code, or go to **… → Settings → Notifications → Print notifications** (older builds put the switch directly in Settings). Allow notifications in the iOS prompt.
 2. Tap **Send Test Notification** in Settings. Check for **Clawprint test**. The test sends one notification without operating the printer. Wait at least 30 seconds between tests.
 3. Allow Live Activities in iPhone Settings for Lock Screen progress during real prints. Focus, alert settings and iOS delivery limits can affect what appears.
 4. Disable **Print notifications** whenever you want. The server operator can block hosted notifications for everyone with `./clawprint notifications off`. Use `./clawprint notifications on` to allow them again. This can resume existing subscriptions and restarts the server briefly.
 
+On the next print, look for progress on the Lock Screen. With the latest app and relay, an active problem replaces the estimate with a short action such as **Refill**. Open Clawprint on the home network for full details. The app keeps the printer’s raw diagnostic codes under **… → Print history & alerts**. A test notification verifies alerts only. It does not start a Live Activity.
+
 ### Choose what reaches your phone
 
-With TestFlight build 6 or later and server 0.6 or later, open **… → Settings → Alert types** on home Wi-Fi. All 14 alert types start on. Choose **Needs attention** to keep warnings and pauses, or choose individual events and tap **Save**. You can turn off **Runout detected** and keep **Paused for a refill** if you only want to be called over when the printer needs you. Each phone has its own choices. Saving them leaves enrollment, print history and Live Activities alone.
+On home Wi-Fi, open **… → Settings → Notifications** and choose **Default alert types** or **Alert types**. On builds 6 and 7, open **… → Settings → Alert types** instead. All 14 alert types start on. Choose **Needs attention** to keep warnings and pauses, or choose individual events and tap **Save**. You can turn off **Runout detected** and keep **Paused for a refill** if you only want to be called over when the printer needs you. Each phone has its own choices. Saving them leaves enrollment, print history and Live Activities alone.
 
 **Check the first layer** is a reminder to inspect your plate. Clawprint waits until the printer has reported both the first and second layers and kept printing for 15 seconds. An inspection, a pause or interrupted reports can delay or skip the reminder. A very short print may finish without it.
 
-In the matching 0.7 app preview, **… → Settings → Notifications** groups the settings for this iPhone. **Printer updates** lets you choose which printers to follow and customize their alerts.
+In TestFlight build 8 or later, **… → Settings → Notifications** groups the settings for this iPhone. **Printer updates** lets you choose which printers to follow and customize their alerts.
 
 The hosted relay handles Apple delivery using outbound connections. The computer and phone need outbound HTTPS to `clawprint-push.crashprone.com` during setup, and the iPhone must be able to reach Apple. If setup stalls, check the host clock, DNS, firewall and iPhone permissions. Reopen the app on home Wi-Fi and retry. A sleeping computer can’t report events. The camera, history and controls still require a route to your server.
 
@@ -160,7 +162,7 @@ The relay receives event types, timing, progress, random event identifiers and n
 
 ### Choose a printer personality
 
-Each printer starts on **Quiet**. With the matching 0.7 preview, everyone who can see the printer shares its portraits and messages on iPhone and the web. On the dashboard, open the printer, then the gear and **Personality** to preview them.
+Each printer starts on **Quiet**. With Server 0.7 and TestFlight build 8 or later, everyone who can see the printer shares its portraits and messages on iPhone and the web. On the dashboard, open the printer, then the gear and **Personality** to preview them.
 
 1. On a [setup admin’s iPhone](#add-a-second-printer), open the printer and choose **… → Settings → Personality**. From **All printers**, choose the printer by name under **Printer personalities** in Settings.
 2. Preview a built-in pack or one from **My packs**. You can create or import a pack privately first.
@@ -224,7 +226,7 @@ Leave that terminal open. The helper checks new local Studio slices, waits for a
 Once the print has started, run this on the computer with the original sliced file. Replace the folder with the directory containing your server’s installer or development checkout. Include the destination ID for a multi-printer server.
 
 ```sh
-python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.6.0 && ./clawprint import-slice'
+python3 studio.py "/path/to/plate.gcode.3mf" | ssh print-box 'cd clawprint-0.7.0 && ./clawprint import-slice'
 ```
 
 On a Mac you can omit the filename to try Studio’s open session. For a local slice on the server, use `python3 scripts/studio.py /path/to/plate.gcode.3mf | ./clawprint import-slice` in the installer folder.

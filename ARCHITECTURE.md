@@ -12,7 +12,7 @@ On Linux amd64 and arm64, the Swift service publishes the single HTTPS port. The
 
 ## Printers in one installation
 
-The development server runs up to four Bambu Lab printers in one process, with one listening port, TLS identity, pairing store and private go2rtc container. Each printer has its own MQTT session, state, event history, camera buffer, usage worker, inventory and drying policy. The server has no selected printer. The browser chooses in the tab, the phone chooses in its own navigation and Home Assistant polls each authorized device.
+Clawprint Server 0.7 runs up to four Bambu Lab printers in one process, with one listening port, TLS identity, pairing store and private go2rtc container. Each printer has its own MQTT session, state, event history, camera buffer, usage worker, inventory and drying policy. The server has no selected printer. The browser chooses in the tab, the phone chooses in its own navigation and Home Assistant polls each authorized device.
 
 ```text
 iPhone  ──────────────┐                  ┌─ printer A ─ MQTT, 3MF, ledger, alerts
@@ -77,7 +77,7 @@ Clawprint 0.2 builds 4–7 use the same beta host as server 0.2.1 and later. The
 4. The server sends signed event and progress messages to `https://clawprint-push.crashprone.com/v1/send` in a separate task. Messages use random IDs and a limited set of structured fields. The hosted service constructs Apple payloads, rejects replays and manages a separate activity channel for each participating phone. Only that phone can retrieve its channel from the local status endpoint.
 5. Server restarts restore subscriptions from the data volume. Removing a pairing blocks new sends. Local monitoring, video and controls work independently of internet delivery. See [privacy and retention](SECURITY.md#optional-notifications).
 
-### Per-printer delivery in the preview
+### Per-printer delivery
 
 The app reads and changes its own subscription with `POST /v2/printers/{id}/notifications`. An extra printer requires both a current grant and explicit opt-in. A phone can follow an additional printer while silencing the original. A topic override affects only that phone and printer. Removing the override restores its per-phone defaults.
 
@@ -101,12 +101,16 @@ To inspect an existing inventory in isolation, use the image’s `check-data` co
 
 ### Moving from 0.6.0
 
-The preview migrates the original printer on first startup. Its registry lives in `/data/printers.json`, with separate state directories under `/data/printers/{id}/`. It preserves the original TLS identity, pairing, history, subscriptions and balances. Printer codes stay in the separate `printer` volume. The migration can resume after interruption. Never run both server versions against the same volumes.
+Version 0.7 migrates the original printer on first startup. Its registry lives in `/data/printers.json`, with separate state directories under `/data/printers/{id}/`. It preserves the original TLS identity, pairing, history, subscriptions and balances. Printer codes stay in the separate `printer` volume. The migration can resume after interruption. Never run both server versions against the same volumes.
 
-1. Build the preview image in a separate checkout on the same host. Between jobs, stop the old stack with `./clawprint stop`. Make a private, restorable snapshot of both Docker volumes (`clawprint_data` and `clawprint_printer` with default Compose names) plus the installer folder and hidden `.env`. Check your actual volume names first.
-2. Copy the old `.env` into the preview folder with its permissions intact. Preserve the Compose project name. Review any custom volume mounts, image overrides and proxy changes. Use `./clawprint start` in the new directory. Setup is for first-time installation or reconfiguration.
+1. [Download the Linux installer](https://github.com/mthole/clawprint-server/blob/v0.7.0/README.md#upgrade) into a separate folder on the same host and run `./clawprint prepare` there. Between jobs, stop the old stack with `./clawprint stop`. Make a private, restorable snapshot of both Docker volumes (`clawprint_data` and `clawprint_printer` with default Compose names) plus the installer folder and hidden `.env`. Check your actual volume names first.
+2. Copy the old `.env` into the new folder with its permissions intact. Preserve the Compose project name. Review any custom volume mounts, image overrides and proxy changes. Use `./clawprint start` in the new directory. Setup is for first-time installation or reconfiguration.
 3. Before changing inventory, running a print or granting access, check `./clawprint printers`, `./clawprint doctor --camera`, the existing phone pairing and the original roll balances. Then follow the [setup guide](QUICKSTART.md#add-a-second-printer).
-4. If verification fails, stop the preview and restore the matching snapshot and old folder together before restarting the old version. Once balances, permissions or jobs have changed, preserve the current data and reconcile those changes before any restore. Starting an older version on an upgraded volume can silently use stale records.
+4. If verification fails, stop the new server and restore the matching snapshot and old folder together before restarting the old version. Once balances, permissions or jobs have changed, preserve the current data and reconcile those changes before any restore. Starting an older version on an upgraded volume can silently use stale records.
+
+### Restoring a pre-upgrade backup
+
+Keep backups local and private. The archive from the [standard upgrade](https://github.com/mthole/clawprint-server/blob/v0.7.0/README.md#upgrade) has `data/` and `printer/` at the root. Preserve both upgraded volumes before recovery. On a stopped installation, restore the two directories into **empty** volumes with the original ownership and permissions. Reuse the original folder, `.env`, Docker project name and image together. Never combine an old ledger with a new registry. Recheck the original phone and balances before issuing commands.
 
 ## Verifying the Studio helper
 
