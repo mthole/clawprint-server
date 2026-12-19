@@ -4,6 +4,10 @@ services:
   server:
     volumes:
       - ${CLAWPRINT_TEST_BUNDLE:?}:/app/ClawprintServer_ClawprintService.resources:ro
+  fixture:
+    environment:
+      SIMULATE_SERIAL: ${PRINTER_SERIAL:?}
+      SIMULATE_FRAMES: "${CLAWPRINT_TEST_ORIGINAL_FRAMES:-0}"
   fixture-b:
     environment:
       SIMULATE_SERIAL: 039MOCKBAMBU002

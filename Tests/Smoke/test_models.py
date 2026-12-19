@@ -1,12 +1,16 @@
-"""An H-series and an A1-style printer on a single, disposable server."""
+"""Simulate a P1S on its own, then an H-series and an A1 on the same server."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 import hashlib
+import secrets
 import subprocess
 import tempfile
 import time
 
+import test_editors as editors
+import test_viewers as web
 import test_multiple as twin
 import test_stack as t
 from test_accounting import until
@@ -20,6 +24,52 @@ def fixture(*args, data=None):
 
 def counts():
     return list(map(int, fixture("cat", "/tmp/connection-counts").split()))
+
+
+def seed_frame(suffix):
+    jpeg = t.compose("exec", "-T", "test-video" + suffix, "ffmpeg", "-loglevel", "error", "-f", "lavfi",
+                     "-i", "testsrc2=size=640x360:rate=1", "-frames:v", "1", "-c:v", "mjpeg",
+                     "-threads", "1", "-f", "image2pipe", "pipe:1")
+    assert jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")
+    t.compose("exec", "-T", "fixture" + suffix, "python3", "-c",
+              "import sys,pathlib;pathlib.Path('/tmp/test.jpeg').write_bytes(sys.stdin.buffer.read())", data=jpeg)
+    return jpeg
+
+
+def first_printer():
+    """A fresh installation must not depend on an H-series machine as the original."""
+    assert t.PROJECT.startswith("clawprint-test-") and t.HOST == "127.0.0.1"
+    with tempfile.TemporaryDirectory() as bundle, patch.dict(t.ENV, {
+        "PRINTER_SERIAL": "01PSYNTHETIC001", "PRINTER_NAME": "Studio P1S",
+        "CLAWPRINT_TEST_BUNDLE": bundle, "CLAWPRINT_TEST_ORIGINAL_FRAMES": "1",
+        "CLAWPRINT_RELAY": "0", "COMPOSE_PROFILES": "",
+    }):
+        try:
+            t.compose("run", "--rm", "--no-deps", "-T", "server", "init", data=secrets.token_hex(4).encode())
+            t.compose("up", "-d", "--wait", "--wait-timeout", "90")
+            roots = t.compose("exec", "-T", "fixture", "cat", "/tmp/right.pem")
+            Path(bundle, "PrinterRoots.pem").write_bytes(roots)
+            jpeg = seed_frame("")
+            web.pin, invite = t.code()
+            key = t.authorize(web.pin, invite)
+            viewer = editors.sign_in()
+            status = until(lambda: t.state(web.pin, key), lambda s: s.get("online"), "first printer")
+            printer, = get(BROWSER, viewer)["printers"]
+            assert printer["legacy"] and printer["name"] == "Studio P1S"
+            assert not status["cameraPath"] and "cameraJPEG" in status["serverFeatures"]
+            assert "controls" not in status["serverFeatures"]
+            assert b"JPEG received" in t.operator("doctor", "--camera")
+            assert t.request(web.pin, status["framePath"], 200) == jpeg
+            url = f"{BROWSER}/{printer['id']}/camera/frame.jpeg"
+            assert fetch(url, viewer)[0] == jpeg
+            assert t.compose("exec", "-T", "fixture", "cat", "/tmp/connection-counts").split() == [b"1"] * 3
+            twin.restart()
+            until(lambda: t.state(web.pin, key), lambda s: s.get("online"), "first printer reconnect")
+            assert fetch(url, viewer)[0] == jpeg
+            assert b"JPEG received" in t.operator("doctor", "--camera")
+            print("PASS • a single P1S keeps paired phone, browser and snapshot checks across restart", flush=True)
+        finally:
+            t.compose("down", "--volumes", "--timeout", "5")
 
 
 @contextmanager
@@ -55,11 +105,7 @@ def mixed(test_tls=False):
                 assert get(f"{HOME}/{b}/status", ha)["online"]
                 fixture("unlink", "/tmp/mismatch")
                 print("PASS • unknown issuer and wrong serial cannot authenticate the camera, telemetry stays online", flush=True)
-            jpeg = t.compose("exec", "-T", "test-video-b", "ffmpeg", "-loglevel", "error", "-f", "lavfi",
-                             "-i", "testsrc2=size=640x360:rate=1", "-frames:v", "1", "-c:v", "mjpeg",
-                             "-threads", "1", "-f", "image2pipe", "pipe:1")
-            assert jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")
-            fixture("python3", "-c", "import sys,pathlib;pathlib.Path('/tmp/test.jpeg').write_bytes(sys.stdin.buffer.read())", data=jpeg)
+            seed_frame("-b")
             if test_tls:
                 time.sleep(2.25)
             yield devices
@@ -115,5 +161,6 @@ def check(a, b, phone, editor, viewer, ha, camera, principals, _):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Assertions required")
+    first_printer()
     with mixed(test_tls=True) as devices:
         check(*devices)
