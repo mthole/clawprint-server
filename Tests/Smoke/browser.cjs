@@ -8,7 +8,7 @@ const lines=input[Symbol.asyncIterator]();
 const path=require('node:path');
 
 async function run() {
-  const {url,a,b,editor,viewer}=JSON.parse((await lines.next()).value);
+  const {url,a,b,editor,viewer,editorID,viewerID}=JSON.parse((await lines.next()).value);
   assert(/^https:\/\/127\.0\.0\.1:\d+$/.test(url));
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
   const errors=[];
@@ -25,6 +25,9 @@ async function run() {
     await page.setViewportSize({width,height:width<600?844:840});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),
            name+' has horizontal overflow at '+width);
+    assert(await page.evaluate(()=>[...document.querySelectorAll('dialog[open]')].every(d=>
+      d.scrollWidth<=d.clientWidth && d.getBoundingClientRect().right<=innerWidth)),
+      name+' has dialog overflow at '+width);
     if(process.env.CLAWPRINT_SCREENSHOTS) await page.screenshot({
       path:path.join(process.env.CLAWPRINT_SCREENSHOTS,name+'-'+width+'.png'),fullPage:true
     });
@@ -33,6 +36,7 @@ async function run() {
     const context=await session(editor), list=await context.newPage();
     await list.goto(url);
     await list.waitForSelector('.printer-tile:nth-child(2)');
+    assert(await list.locator('#add-printer').isVisible());
     const cards=list.locator('.printer-open');
     assert.equal(await cards.count(),2);
     assert.equal(await cards.first().getAttribute('href'),'/?printer='+b);
@@ -93,10 +97,53 @@ async function run() {
     await second.reload();
     await second.waitForSelector('#missing');
     assert(await list.locator('#feed').isVisible());
+    // A bookmarked overview with one remaining printer must bypass the grid.
+    await list.goto(url+'/?all');
+    await list.waitForSelector('#feed');
+    assert(await list.locator('#directory-link').isHidden());
+    assert.equal(new URL(list.url()).searchParams.get('printer'),a);
     await list.goto(url);
     await list.waitForSelector('#feed');
     assert(await list.locator('#directory').isHidden());
     assert.equal(new URL(list.url()).searchParams.get('printer'),a);
+    await checkSize(list,1280,'single');
+    await list.locator('#add-printer').click();
+    assert.equal(await list.locator('#setup-command').textContent(),'./clawprint printers connect '+editorID);
+    await checkSize(list,1280,'add');
+    await list.keyboard.press('Escape');
+    await checkSize(list,390,'single');
+    assert(await list.locator('#add-printer').isHidden());
+    await list.locator('#access').click();
+    await list.locator('#add-access').click();
+    await list.locator('#setup-close').click();
+    assert(await list.locator('#add-mobile span').isVisible());
+    await list.locator('#add-mobile').click();
+    await list.route('**/watch/printers/'+a+'/status', async route=>{
+      const response=await route.fetch(), report=await response.json();
+      await route.fulfill({response,json:{...report,fresh:false,online:true}});
+    },{times:1});
+    await list.locator('#setup-check').click();
+    await list.waitForSelector('#notice');
+    await list.waitForFunction(()=>document.getElementById('setup-message').textContent.includes('No new'));
+    await list.route('**/watch/printers',route=>route.abort(),{times:1});
+    await list.locator('#setup-check').click();
+    await list.waitForFunction(()=>document.getElementById('setup-message').textContent.includes('Reconnecting'));
+    await list.waitForFunction(()=>document.getElementById('setup-message').textContent.includes('No new'));
+    await list.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+    assert(await list.locator('#printer-setup').isHidden());
+    await list.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await list.waitForSelector('#printer-setup[open]');
+    console.log('SHARE');
+    assert.equal((await lines.next()).value,'SHARED');
+    await list.waitForSelector('#setup-links a');
+    await checkSize(list,390,'added');
+    assert.equal(new URL(list.url()).searchParams.get('printer'),a);
+    assert.equal(await list.locator('#setup-links a').getAttribute('href'),'/?printer='+b);
+    await list.locator('#setup-links a').click();
+    await list.waitForSelector('#job');
+    assert.equal(new URL(list.url()).searchParams.get('printer'),b);
+    assert(await list.locator('#commands').isHidden());
+    console.log('PASS • paired add guide survives tab switching, shares only the new view and stays pinned');
     const read=await session(viewer), page=await read.newPage();
     await page.goto(url+'/?printer='+b);
     await page.waitForSelector('#job');
@@ -104,18 +151,69 @@ async function run() {
     await page.goto(url+'/?printer=bad');
     await page.waitForSelector('#missing');
     assert(await page.locator('#feed').isHidden());
+    let allowed=[], malformed=false;
     await page.route('**/watch/printers',async route=>{
       const response=await route.fetch();
       const result=await response.json();
-      await route.fulfill({response,json:{...result,printers:result.printers.filter(p=>p.id===b)}});
+      if(malformed) result.setupClient=viewerID+' extra';
+      await route.fulfill({response,json:{...result,printers:result.printers.filter(p=>allowed.includes(p.id))}});
     });
-    await page.goto(url);
-    await page.waitForSelector('.printer-open');
-    assert.equal(await page.locator('.printer-open').getAttribute('href'),'/?printer='+b);
+    await page.goto(url+'/?all');
+    await page.waitForSelector('#missing');
+    assert.equal(await page.getByText('All printers',{exact:true}).filter({visible:true}).count(),0);
     assert(await page.locator('#feed').isHidden());
+    for(const width of [1280,320,390]) await checkSize(page,width,'empty');
+    await page.locator('#add-first').click();
+    assert.equal(await page.locator('#setup-command').textContent(),'./clawprint printers connect '+viewerID);
+    for(const width of [1280,320,390]){
+      await checkSize(page,width,'setup');
+      assert(await page.locator('#setup-command span').evaluate(e=>e.offsetHeight<=parseFloat(getComputedStyle(e).lineHeight)+1));
+    }
+    // No system clipboard writes in this test.
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+    await page.locator('#setup-copy').click();
+    assert.equal(await page.evaluate(()=>getSelection().toString()),'./clawprint printers connect '+viewerID);
+    malformed=true;
+    await page.locator('#setup-check').click();
+    await page.waitForSelector('#printer-setup',{state:'hidden'});
+    assert(await page.locator('#add-first').isHidden());
+    assert.equal(await page.locator('#setup-command').textContent(),'');
+    malformed=false;
+    await page.reload();
+    await page.locator('#add-first').click();
+    allowed=[b];
+    await page.waitForSelector('#setup-links a');
+    await page.locator('#setup-close').click();
+    await page.waitForSelector('#job');
+    assert.equal(new URL(page.url()).searchParams.get('printer'),b);
+    assert(await page.locator('#directory-link').isHidden());
+    assert.equal(await page.locator('#job').innerText(),'Window planter');
+    assert(await page.locator('#commands').isHidden());
+    await page.goto(url);
+    await page.waitForSelector('#feed');
+    assert.equal(new URL(page.url()).searchParams.get('printer'),b);
+    allowed=[a,b];
+    await page.waitForSelector('#directory-link');
+    assert.equal(new URL(page.url()).searchParams.get('printer'),b);
+    await page.locator('#directory-link a').click();
+    await page.waitForSelector('.printer-tile:nth-child(2)');
+    await page.route('**/watch/printers/'+b+'/status',route=>route.fulfill({status:503}),{times:1});
+    allowed=[b];
+    await page.waitForSelector('#notice');
+    assert.equal(await page.locator('.printer-tile').count(),0);
+    assert(await page.locator('#directory').isHidden());
+    assert(await page.locator('#directory-link').isHidden());
+    await page.waitForSelector('#feed');
+    assert.equal(new URL(page.url()).searchParams.get('printer'),b);
+    console.log('PASS • zero to one, extra-only, bookmarked overview, two to one and no surprise switches');
     await page.goto(url+'/?printer='+a);
     await page.waitForSelector('#missing');
     assert(await page.locator('#feed').isHidden());
+    assert.equal(await page.locator('#missing a').innerText(),'View available printer');
+    assert.equal(new URL(page.url()).searchParams.get('printer'),a);
+    await page.locator('#missing a').click();
+    await page.waitForSelector('#feed');
+    assert.equal(new URL(page.url()).searchParams.get('printer'),b);
     assert.deepEqual(errors,[]);
     console.log('PASS • revoked tab closes review and video, viewers cannot edit, missing links never fall back');
   } finally {await browser.close()}

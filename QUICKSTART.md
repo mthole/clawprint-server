@@ -1,6 +1,6 @@
 # Clawprint for H2C
 
-**[Start with the step-by-step Linux guide](https://github.com/mthole/clawprint-server/blob/main/README.md)** to download the installer, answer each prompt and check the expected output. If you already have the installer, start below.
+**Already have the installer?** Start at [Install](#install). For the 0.7 development preview, use [the preview build instructions](https://github.com/mthole/clawprint-server/tree/feature/multiple-printers#test-the-multi-printer-preview) or a matching preview kit. The [published Linux release](https://github.com/mthole/clawprint-server/blob/main/README.md) supports a single printer.
 
 Monitor an H2C in LAN Only mode on your iPhone and in a browser. Add the camera, spool balances and drying status to Home Assistant with its own read-only account. The Linux server runs on your network and uses the printer’s LAN access code.
 
@@ -73,7 +73,22 @@ If scanning is awkward, maximize Terminal before running the command again. An 8
 
 ## Add a second printer
 
-The multi-printer preview supports up to four H2Cs with one server, one camera sidecar and one pairing per phone or browser. Run these commands in the preview folder on the server. The 0.6.0 download predates these commands.
+The preview supports up to four H2Cs on one Linux host. Each device pairs once. If it sees just one printer, it opens that printer directly. **All printers** appears when it can see at least two. A tab already showing a printer stays there. A link to a removed or unavailable printer never opens a different camera.
+
+### From the app or dashboard
+
+1. On a new installation, [connect the first printer](#install), then pair your phone or browser. If the server is already running, skip setup and pair directly. Each pairing can see the original printer while it is enabled.
+2. Choose **Add printer**. On the iPhone, open **…**. In a desktop browser, look in the top bar. On a narrow screen, use the footer or the access button. If there are no visible printers, choose **Add printer** on the empty screen. With multiple printers, use **+** on **All printers**.
+3. In the Clawprint folder on Linux, run the command shown on that device. It looks like `./clawprint printers connect a2c7c6f59a48`. Check that the terminal shows the correct device ID. The server owner must confirm access.
+4. Choose one of the following paths.
+   - **New printer** — Press Return, then enter its private IPv4 address, serial number and display name. Confirm and enter the LAN code at the hidden prompt. Clawprint verifies the H2C and briefly reconnects monitoring. Printing continues.
+   - **Existing printer** — Enter its listed ID. Confirm to share it without a restart. If it is disabled, first follow the enable instruction in the terminal.
+
+The new connection is view only. Existing permissions stay in place. Only the selected device receives access. Leave the guide open to see the new printer, then check its name, video and AMS against the physical machine. If you have the 0.6.0 server or iPhone build 7, the guided flow needs the matching preview versions.
+
+### From the terminal
+
+Use this path to set up a private printer before deciding which clients to share it with, or to manage access for Home Assistant and cameras.
 
 1. Pair your phone or browser and verify the original machine. **Every new pairing can see the original printer.** Use separate credentials for each person, browser and integration.
 2. Run `./clawprint printers add`. Enter the second printer’s private IPv4 address, serial, display name and LAN code at the prompts. The code stays hidden. Clawprint verifies the printer and briefly reconnects all monitoring. Printing continues.
@@ -105,7 +120,7 @@ Reuse the command with a browser ID such as `web-eed31cd40abe`, an editor ID, or
 
 **Controls and accounting.** The top-level `./clawprint controls on` and `./clawprint usage on` switches affect the original printer and set the maximum access for the installation. For each additional machine, you must also opt in with `./clawprint printers controls 2a4c181e on` or `./clawprint printers usage 2a4c181e on`. Turning a top-level switch off blocks that feature everywhere. Turning it back on restores existing per-printer choices. Configure drying and deductions separately on the printer’s own screen. Settings and connection changes briefly restart monitoring for all printers.
 
-**On the phone and web.** Pick a printer in the overview. The star marks your favorite, and the phone widget follows that choice. Each browser tab keeps its own printer. In the matching iPhone preview, choose which additional printers can send updates. Check the server and app versions if an older client only shows the original.
+**On the phone and web.** The star in All printers marks your favorite, and the phone widget follows that choice. Each browser tab keeps its own printer. In the matching iPhone preview, choose which additional printers can send updates.
 
 **Home Assistant.** Grant its existing reader access to each additional printer and use the [multi-printer integration](https://github.com/mthole/clawprint-homeassistant/tree/feature/multiple-printers). It keeps the original entities and adds devices as they appear. For a camera-only reader, grant its ID (for example `camera-homeassistant`), run `./clawprint printers list --full` and use `/live/printers/UUID/stream.ts` and `/live/printers/UUID/frame.jpeg` on the same HTTPS origin. Replace `UUID` with the entire ID. Keep the existing Basic credentials in their dedicated fields.
 

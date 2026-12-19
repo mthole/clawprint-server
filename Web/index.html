@@ -28,7 +28,7 @@
     <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1 1m14 14 1 1M4 20l1-1M19 5l1-1"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
-    <symbol id="printer" viewBox="0 0 24 24"><path d="M3 19V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14m-19 2h20M4 8h16M9 8v3l3 3 3-3V8M7 17h10"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
     <symbol id="edit" viewBox="0 0 24 24"><path d="m14 6 4 4M4 16 17 3a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20l-5 1z"/></symbol>
     <symbol id="lamp" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4M9 15c0-3-4-3-4-8a7 7 0 0 1 14 0c0 5-4 5-4 8Z" transform="translate(0 1)"/></symbol>
@@ -68,6 +68,7 @@
         <div class="brand"><img src="/apple-touch-icon.png" width="38" height="38" alt=""><span>Clawprint</span></div>
         <div class="device"><h1 id="name">H2C</h1><span id="online" role="status" class="badge">Connecting</span></div>
         <div class="actions">
+          <button class="add-printer" id="add-printer" aria-label="Add printer" title="Add printer" hidden><svg aria-hidden="true"><use href="#plus"/></svg><span>Add printer</span></button>
           <button id="access" class="read"><svg aria-hidden="true"><use href="#eye"/></svg><span>View only</span></button>
           <button class="tool" id="alerts" aria-label="Printer alerts" title="Printer alerts"><svg aria-hidden="true"><use href="#bell"/></svg><span id="count" hidden></span></button>
           <button class="tool" id="theme" aria-label="Switch theme" title="Switch theme"><svg aria-hidden="true"><use href="#moon"/></svg></button>
@@ -88,6 +89,7 @@
           <h2 id="missing-title">Printer unavailable</h2>
           <p id="missing-info">This printer may have been disabled or your access changed.</p>
           <a href="/?all">All printers</a>
+          <button class="add-printer" id="add-first" aria-label="Add printer" title="Add printer" hidden><svg aria-hidden="true"><use href="#plus"/></svg><span>Add printer</span></button>
         </div>
       </section>
       <div id="dashboard-detail" hidden>
@@ -135,8 +137,30 @@
         <div id="racks"></div>
       </section>
       </div>
-      <footer><span id="updated"></span><span>Clawprint · Local monitor</span></footer>
+      <footer><span id="updated"></span><button class="add-printer" id="add-mobile" aria-label="Add printer" title="Add printer" hidden><svg aria-hidden="true"><use href="#plus"/></svg><span>Add printer</span></button><span>Clawprint · Local monitor</span></footer>
     </main>
+    <dialog id="printer-setup" aria-labelledby="setup-title">
+      <div class="section-line">
+        <h2 id="setup-title" aria-live="polite">Add printer</h2>
+        <button class="tool" id="setup-close" aria-label="Close printer setup"><svg aria-hidden="true"><use href="#close"/></svg></button>
+      </div>
+      <div id="setup-instructions">
+        <p>Run this command in the Clawprint folder on your Linux server, or send it to the server owner.</p>
+        <pre><code id="setup-command"></code></pre>
+        <p><strong>New H2C</strong> · Press Return and follow the prompts. Enter the LAN code only on the server.</p>
+        <p><strong>Already connected</strong> · Enter the printer ID from the list to share it with this browser.</p>
+        <p class="fine">New access is view only. This page checks automatically.</p>
+        <div class="buttons">
+          <button class="quiet" id="setup-check">Check again</button>
+          <button id="setup-copy">Copy command</button>
+        </div>
+        <p role="status" id="setup-message"></p>
+      </div>
+      <div id="setup-success" hidden>
+        <p>You can now view the printer from this browser.</p>
+        <div id="setup-links"></div>
+      </div>
+    </dialog>
     <dialog id="details" aria-labelledby="detail-label">
       <button class="tool" id="dismiss" aria-label="Close filament details"><svg aria-hidden="true"><use href="#close"/></svg></button>
       <p id="detail-unit"></p>
@@ -148,6 +172,7 @@
     <dialog id="access-dialog" aria-labelledby="access-title">
       <h2 id="access-title">Enable editing</h2>
       <p id="access-info">Pair this browser with an editor code from your Clawprint server.</p>
+      <button class="add-printer" id="add-access" aria-label="Add printer" title="Add printer" hidden><svg aria-hidden="true"><use href="#plus"/></svg><span>Add printer</span></button>
       <form id="upgrade" autocomplete="off">
         <pre><code>./clawprint web --edit</code></pre>
         <label for="edit-code">Editor code</label>

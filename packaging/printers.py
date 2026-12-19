@@ -70,7 +70,7 @@ def pick(catalog, value):
     return items[0]
 
 
-def key_for_client(client):
+def key_for_client(client, *, require_current=False):
     files = []
     for pattern in ("pairing/device-*", "viewers/web-*", "viewers/editor-*",
                     "viewers/ha-*", "viewers/camera-*"):
@@ -82,6 +82,10 @@ def key_for_client(client):
             if client == path.name:
                 found.append((kind, path.read_text().strip()))
         elif client == kind + "-" + suffix[:12] or (kind == "device" and client == suffix[:12]):
+            if require_current and kind in ("web", "editor"):
+                expires = path.read_text().strip()
+                require(re.fullmatch(r"[0-9]{1,12}", expires) and int(expires) > time.time(),
+                        "This browser pairing has expired. Pair the browser again first.")
             found.append((kind, suffix))
     if client == "proxy" and os.environ.get("CLAWPRINT_PAIRING") != "1":
         key = os.environ.get("CLAWPRINT_API_TOKEN_FILE")
@@ -201,7 +205,43 @@ def name_for(text):
     return text.strip()
 
 
-def add(catalog):
+def setup_client(client):
+    # Never use a shared proxy identity, camera or HA reader for the guided flow.
+    require(re.fullmatch(r"(?:(?:editor|web)-)?[0-9a-f]{12}", client),
+            "Copy the command from Add printer on the paired phone or browser.")
+    return key_for_client(client, require_current=True)[0]
+
+
+def choices(catalog, client):
+    key = setup_client(client)
+    label = "iPhone" if "-" not in client else "browser"
+    print(f"Connecting this {label} ({client}). Check that the ID matches the device you want to authorize.")
+    for record in catalog["printers"]:
+        if record["removed"]:
+            continue
+        short = record["id"][:8]
+        name = record.get("name") or os.environ.get("PRINTER_NAME", "H2C")
+        if not record["enabled"]:
+            note = f"disabled · to restore, run ./clawprint printers enable {short}"
+        elif record["id"] == catalog["legacyPrinterID"] or key in record["grants"]:
+            note = "already accessible"
+        else:
+            note = "available to share"
+        print(f"  {short}  {name} · {note}")
+
+
+def share(catalog, printer, client):
+    target = pick(catalog, printer)
+    require(target["enabled"], "This printer is disabled. Enable it before sharing.")
+    key = setup_client(client)
+    if target["id"] == catalog["legacyPrinterID"] or key in target["grants"]:
+        return "This device already has access. Nothing changed."
+    target["grants"][key] = dict(nonce=uid(), edit=False)
+    return f"Shared {target['name']} with {client} for viewing. Return to Clawprint."
+
+
+def add(catalog, client=None):
+    recipient = setup_client(client) if client is not None else None
     records = [r for r in catalog["printers"] if not r["removed"]]
     require(len(records) < 4, "This release supports up to four H2Cs per installation.")
     name, host, serial, code = (sys.stdin.readline(129).strip() for _ in range(4))
@@ -210,6 +250,9 @@ def add(catalog):
     require(all(p["serialDigest"] != fingerprint for p in records), "This printer is already registered.")
     address_available(catalog, host)
     check_printer(host, serial, code)
+    # The device may have been unpaired or expired during the network check.
+    if client is not None:
+        require(recipient == setup_client(client), "The pairing changed. Reopen Add printer.")
     key = uid()
     target = DATA / "printers" / key
     target.mkdir(mode=0o700)
@@ -217,7 +260,10 @@ def add(catalog):
     atomic(KEYS / (key + ".code"), code)
     catalog["printers"].append(dict(id=key, generation=uid(), name=name, serial=serial,
         serialDigest=fingerprint, host=host, enabled=True, removed=False, controls=False,
-        usage=False, cameraMode="on-demand", grants={}))
+        usage=False, cameraMode="on-demand", grants={} if recipient is None else {
+            recipient: dict(nonce=uid(), edit=False)}))
+    if recipient is not None:
+        return f"Added {name} ({key[:8]}) for {client} to view. Controls and file accounting are off."
     return f"Added {name} ({key[:8]}). No client has access yet. Controls and file accounting are off."
 
 
@@ -292,8 +338,14 @@ def operate(args):
         catalog = load()
         if not args or args in (["list"], ["list", "--full"]):
             return show(catalog, full=args == ["list", "--full"])
+        if args[:1] == ["choices"] and len(args) == 2:
+            return choices(catalog, args[1])
         if args == ["add"]:
             result = add(catalog)
+        elif args[:2] == ["add", "--for"] and len(args) == 3:
+            result = add(catalog, args[2])
+        elif args[:1] == ["share"] and len(args) == 3:
+            result = share(catalog, args[1], args[2])
         elif len(args) >= 2:
             result = change(catalog, args)
         else:

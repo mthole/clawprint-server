@@ -357,9 +357,9 @@ function locked(reason='') {
   $('details').close();
   $('app').hidden = true;
   $('printer-grid').replaceChildren();
+  printerSetup.reset();
   directoryKey=lastList=selectedSummary=null;
   selectedID=route.get('printer');
-  wantsList=selectedID===null && route.has('all');
   watchRoot='/watch';
   $('entry').hidden = false;
   document.title = 'Clawprint';
@@ -404,9 +404,98 @@ function refresh(data) {
 // Never repoint an open detail screen when the authorized list changes.
 const route = new URLSearchParams(location.search);
 let selectedID = route.get('printer');
-let wantsList = selectedID===null && route.has('all');
 let watchRoot = '/watch', selectedSummary, directoryKey, lastList;
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+// This guide cannot provision a printer. The Linux owner confirms the device
+// and enters the LAN code locally. Keep only public IDs while away in Terminal.
+const printerSetup = (() => {
+  const dialog=$('printer-setup');
+  const actions=[$('add-printer'),$('add-mobile'),$('add-first'),$('add-access')];
+  let latest, pending;
+  function close() {
+    pending=null;
+    dialog.close();
+    text('setup-command','');
+    text('setup-message','');
+    $('setup-links').replaceChildren();
+  }
+  function reset() {
+    latest=null;
+    close();
+    for (const button of actions) button.hidden=true;
+  }
+  function update({setupClient,instance,printers},detail) {
+    // Never accept arbitrary shell text, arguments or a pairing token from a server.
+    if (typeof setupClient!=='string' || !/^(?:web|editor)-[a-f0-9]{12}$/.test(setupClient)
+        || typeof instance!=='string' || !instance) return reset();
+    if (pending && (pending.client!==setupClient || pending.instance!==instance)) close();
+    latest={client:setupClient,instance,ids:new Set(printers.map(p=>p.id))};
+    const count=printers.length;
+    const single=count===1 && detail;
+    $('add-first').hidden=count!==0;
+    $('add-printer').hidden=count===0 || count>=4 || (count>1 && detail);
+    $('add-printer').classList.toggle('single-printer',single);
+    $('add-mobile').hidden=$('add-access').hidden=!single;
+    if (!pending) return;
+    const added=printers.filter(p=>!pending.ids.has(p.id));
+    if (pending.waiting) {
+      pending.waiting=false;
+      text('setup-message','No new printers yet. This page will keep checking.');
+    }
+    const key=JSON.stringify(added.map(p=>[p.id,p.label]));
+    if (key!==pending.key) {
+      pending.key=key;
+      text('setup-title',added.length ? (added.length===1?'Printer added':'Printers added') : 'Add printer');
+      $('setup-instructions').hidden=!!added.length;
+      $('setup-success').hidden=!added.length;
+      $('setup-links').replaceChildren(...added.map(p=>{
+        const link=node('a','',`View ${p.label}`);
+        link.href='/?printer='+p.id;
+        return link;
+      }));
+      text('setup-message','');
+      if (dialog.open && added.length) $('setup-links').firstElementChild.focus();
+    }
+  }
+  function resume() {
+    if (pending && !dialog.open) dialog.showModal();
+  }
+  for (const button of actions) button.onclick=()=>{
+    if (!latest) return;
+    $('access-dialog').close();
+    pending={...latest,key:'[]'};
+    $('setup-command').replaceChildren('./clawprint printers connect ',node('span','',pending.client));
+    text('setup-title','Add printer');
+    $('setup-instructions').hidden=false;
+    $('setup-success').hidden=true;
+    dialog.showModal();
+  };
+  $('setup-close').onclick=close;
+  dialog.oncancel=close;
+  $('setup-copy').onclick=async()=>{
+    const target=pending;
+    try {
+      await navigator.clipboard.writeText($('setup-command').textContent);
+      if (pending===target) text('setup-message','Copied. Run it in the Clawprint folder on your server.');
+    } catch {
+      if (pending!==target) return;
+      window.getSelection()?.selectAllChildren($('setup-command'));
+      text('setup-message','The command is selected. Use your device’s Copy action.');
+    }
+  };
+  $('setup-check').onclick=()=>{
+    if (!pending) return;
+    pending.waiting=true;
+    text('setup-message','Checking for printers…');
+    poll();
+  };
+  function disconnected() {
+    if (!pending) return;
+    pending.waiting=true;
+    text('setup-message','Reconnecting to Clawprint…');
+  }
+  return {update,reset,disconnected,resume};
+})();
 function rank(p) {
   if (p.issue || ['PAUSE','FAILED'].includes(p.state)) return 0;
   if (!p.online) return 1;
@@ -496,10 +585,13 @@ function renderDirectory(data, missing=false) {
   const list=data.printers;
   const unavailable=missing || !list.length;
   $('missing').hidden=!unavailable;
-  $('missing').querySelector('a').hidden=!list.length && !missing;
-  text('missing-title',missing?'Printer unavailable':'No printers available');
+  const available=$('missing').querySelector('a');
+  available.hidden=!list.length;
+  available.textContent=list.length>1?'All printers':'View available printer';
+  available.href=list.length===1?'/?printer='+list[0].id:'/?all';
+  text('missing-title',missing?'Printer unavailable':'No printers yet');
   text('missing-info',missing?'This printer may have been disabled or your access changed.':
-    'Ask the server owner to check which printers this browser can view.');
+    'This browser is paired. Add an H2C or ask the server owner to share one.');
   text('name',unavailable?'Printers':'All printers');
   text('online',list.filter(p=>p.online).length+' of '+list.length+' online');
   $('online').hidden=unavailable;
@@ -533,7 +625,7 @@ function presentDetail(data, printer, count) {
   directoryMode(false);
   selectedSummary=printer;
   $('online').hidden=false;
-  $('directory-link').hidden=count<2 && (!printer || printer.legacy);
+  $('directory-link').hidden=count<2;
   text('directory-label',printer?.label || '');
   refresh({...data,name:printer?.label || data.name});
 }
@@ -541,6 +633,7 @@ async function poll() {
   clearTimeout(pollTimer);
   if (document.hidden) return;
   const seq=++requestSequence;
+  let directoryReady=false;
   const read=path=>fetch(path,{cache:'no-store',signal:AbortSignal.timeout(7000)});
   try {
     const index=await read('/watch/printers');
@@ -552,17 +645,32 @@ async function poll() {
     if (seq!==requestSequence) return;
     const list=data.printers;
     if (!Array.isArray(list) || list.some(p=>!idPattern.test(p.id))) throw new Error();
-    if (!legacy && selectedID===null) {
-      if (list.length===1 && list[0].legacy && !wantsList) {
-        selectedID=list[0].id;
-        route.set('printer',selectedID);
-        history.replaceState(null,'','/?printer='+selectedID);
-      } else wantsList=true;
+    // Both / and a saved /?all open the only visible printer. Pin the URL so
+    // losing access later can never switch this tab to a different printer.
+    if (!legacy && selectedID===null && list.length===1) {
+      selectedID=list[0].id;
+      route.set('printer',selectedID);
+      history.replaceState(null,'','/?printer='+selectedID);
     }
     const printer=list.find(p=>p.id===selectedID);
+    // The directory supersedes an older overview even if the remaining
+    // printer's status times out. Do not leave revoked jobs or setup links.
+    printerSetup.update(data,!!printer);
+    directoryReady=true;
+    if (printer && !$('directory').hidden) {
+      $('directory').hidden=true;
+      $('printer-grid').replaceChildren();
+      lastList=directoryKey=null;
+      text('name',printer.label);
+      text('online','Connecting');
+      $('online').hidden=false;
+      text('updated','');
+      document.title='Clawprint';
+    }
+    if (printer) $('directory-link').hidden=list.length<2;
     if (selectedID!==null && !printer) {
       renderDirectory(data,true);
-    } else if (wantsList && !legacy) {
+    } else if (selectedID===null && !legacy) {
       renderDirectory(data);
     } else {
       const path=printer?'/watch/printers/'+printer.id:'/watch';
@@ -583,16 +691,19 @@ async function poll() {
         }
       }
     }
+    printerSetup.resume();
     $('reconnecting').hidden=true;
   } catch {
     if (seq!==requestSequence) return;
+    if (!directoryReady) printerSetup.disconnected();
     if (paired && $('app').hidden) {
       $('reconnecting').hidden=false;
     } else if (paired) {
       editorUI.offline();
       text('online','Reconnecting');
       $('online').classList.remove('ok');
-      issue('notice','Connection lost. Showing the last report while Clawprint reconnects.');
+      issue('notice',selectedSummary || lastList ? 'Connection lost. Showing the last report while Clawprint reconnects.' :
+          'Connecting to your printer. Clawprint will try again automatically.');
     } else {
       $('entry').hidden=false;
       issue('login-error','Can’t reach the server. Check your network and try again.');

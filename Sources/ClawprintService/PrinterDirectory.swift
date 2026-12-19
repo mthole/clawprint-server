@@ -60,10 +60,12 @@ struct PrinterSummary: Encodable, Sendable {
 struct PrinterList: Encodable {
     let instance: String
     let printers: [PrinterSummary]
+    let setupClient: String?
     var renewNotifications: Bool?
 
     init(_ apis: [HTTPAPI], for principal: PrinterPrincipal, instance: String, home: Bool = false) async {
         self.instance = instance
+        setupClient = home ? nil : principal.setupClient
         var visible = [PrinterSummary]()
         for api in apis {
             guard let permit = api.scope?.permit(principal) else { continue }

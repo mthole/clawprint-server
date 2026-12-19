@@ -87,6 +87,13 @@ def boot():
                   "web-" + hash_id(viewer["Cookie"].split("=", 1)[1]), "ha-lab", "camera-eyes"]
     old = get(PHONE, phone)
     assert len(old["printers"]) == 1 and old["printers"][0]["legacy"]
+    assert old["setupClient"] == principals[0]
+    assert get(BROWSER, editor)["setupClient"] == principals[1]
+    assert get(BROWSER, viewer)["setupClient"] == principals[2]
+    assert "setupClient" not in get(HOME, ha)
+    rejected("printers", "choices", principals[3])
+    rejected("printers", "choices", principals[4])
+    t.operator("printers", "choices", principals[0])
     a = old["printers"][0]["id"]
     addr = t.compose("exec", "-T", "fixture-b", "python3", "-c",
                      "import socket;print(socket.gethostbyname('fixture-b'))").decode().strip()
@@ -101,7 +108,7 @@ def boot():
     assert [p["id"] for p in get(BROWSER, editor)["printers"]] == [a]
     rejected("printers", "grant", b, principals[3], "--edit")
     rejected("printers", "grant", b, principals[2], "--edit")
-    t.operator("printers", "grant", b, principals[0])
+    t.operator("printers", "share", b, old["setupClient"])
     catalog = get(PHONE, phone)
     assert old["instance"] == catalog["instance"] and len(catalog["printers"]) == 2
     one, two = catalog["printers"]
@@ -120,6 +127,8 @@ def boot():
     web.fetch(f"{LIVE}/{b}/frame.jpeg", camera, 404)
     web.fetch(f"{PHONE}/{b}/state", ha, 401)
     t.operator("printers", "grant", b, principals[0], "--edit")
+    t.operator("printers", "share", b, old["setupClient"])
+    assert get(PHONE, phone)["printers"][1]["writable"]
     assert not get(PHONE, phone)["printers"][1]["controls"]
     for client in principals[1:]:
         t.operator("printers", "grant", b, client, *(["--edit"] if client.startswith("editor-") else []))
@@ -381,6 +390,22 @@ def lifecycle(a, b, phone, editor, viewer, ha, camera, principals, extra):
     rejected("printers", "enable", a)
     rejected("usage", a, other["id"], data=b"[]")
     print("PASS • retiring the original erases its managed code and cannot retarget an old URL", flush=True)
+    t.operator("printers", "remove", c)
+    restart()
+    empty = get(PHONE, phone)
+    assert not empty["printers"] and empty["setupClient"] == principals[0]
+    t.compose("exec", "-T", "server", "/app/entrypoint", "printers", "add",
+              "--for", empty["setupClient"], data=extra)
+    restart()
+    added, = get(PHONE, phone)["printers"]
+    assert added["id"] not in (a, b, other["id"]) and not added["writable"]
+    until(lambda: get(f"{PHONE}/{added['id']}/state", phone)["status"],
+          lambda x: x["online"], "guided first device")
+    for path, who in [(BROWSER, viewer), (BROWSER, editor), (HOME, ha)]:
+        assert not get(path, who)["printers"]
+    web.fetch("/v1/state", phone, 404)
+    web.fetch(current + "/state", phone, 404)
+    print("PASS • a paired phone at zero adds its first printer without granting any other client access", flush=True)
 
 
 def check(a, b, phone, editor, viewer, ha, camera, principals, extra):

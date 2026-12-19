@@ -20,6 +20,7 @@ Clawprint for H2C on Linux
   ./clawprint web --edit          Pair a browser for controls and inventory
   ./clawprint printers            List short IDs, access and camera preferences
   ./clawprint printers list --full  Include full IDs for camera URLs
+  ./clawprint printers connect CLIENT  Add or share an H2C for one paired device
   ./clawprint printers add        Add another H2C privately
   ./clawprint printers grant ID CLIENT [--edit]  Give this client access
   ./clawprint printers revoke ID CLIENT          Revoke this printer only
@@ -183,13 +184,26 @@ printers() {
             fi
             operator printers "$@"
             return;;
-        add|update)
-            if [ "$1" = add ]; then
+        add|connect|update)
+            [ -t 0 ] || fail "Run interactively so the LAN code stays private."
+            recipient=
+            if [ "$1" = connect ]; then
+                [ "$#" -eq 2 ] || fail "Copy the command from Add printer on your phone or browser."
+                recipient=$2
+                operator printers choices "$recipient" </dev/null
+                printf 'Press Return to add a new H2C, or enter a printer ID to share it > '
+                read -r existing
+                if [ -n "$existing" ]; then
+                    confirm "Give $recipient read-only access to printer $existing? Existing permissions will be preserved."
+                    operator printers share "$existing" "$recipient" </dev/null
+                    return
+                fi
+                set -- add --for "$recipient"
+            elif [ "$1" = add ]; then
                 [ "$#" -eq 1 ] || fail "Use ./clawprint printers add. Do not put codes in arguments."
             else
                 [ "$#" -eq 2 ] || fail "Use ./clawprint printers update ID."
             fi
-            [ -t 0 ] || fail "Run interactively so the LAN code stays private."
             printf 'H2C IPv4 address > '
             read -r address
             validate_ip "$address"
@@ -199,7 +213,10 @@ printers() {
                 printf 'Display name > '
                 read -r label
             fi
-            confirm "This verifies the H2C over MQTT and restarts monitoring for all printers. Printing continues."
+            if [ -n "$recipient" ]; then
+                echo "Only $recipient will get access to view the new printer. Controls and usage tracking will stay off."
+            fi
+            confirm "This verifies the H2C and briefly restarts monitoring for all printers. Printing continues."
             printf 'LAN access code (hidden) > '
             mode=$(stty -g)
             trap 'stty "$mode"' EXIT
@@ -210,7 +227,7 @@ printers() {
             trap - EXIT INT TERM HUP
             echo
             if [ "$1" = add ]; then
-                printf '%s\n' "$label" "$address" "$serial" "$access" | operator printers add
+                printf '%s\n' "$label" "$address" "$serial" "$access" | operator printers "$@"
             else
                 printf '%s\n' "$address" "$access" | operator printers update "$2"
             fi

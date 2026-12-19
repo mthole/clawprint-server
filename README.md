@@ -251,11 +251,15 @@ Use a separate **Linux test host** with Docker and a spare H2C, or read [the mig
 git clone --branch feature/multiple-printers https://github.com/mthole/clawprint-server.git
 cd clawprint-server
 ./clawprint build
-./clawprint setup
-./clawprint web
 ```
 
-Pair a browser and check the first printer. Then follow [Add a second printer](QUICKSTART.md#add-a-second-printer). The dashboard is included. Existing iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Viewing more printers on those clients needs matching preview builds. Hosted notifications for additional printers also need an updated relay.
+On a fresh host, connect your first H2C with `./clawprint setup`. Enter the [printer and server details](#2-start-the-server) when prompted. Run `./clawprint doctor --camera` to verify the connection. Pair a browser with `./clawprint web` or an iPhone with `./clawprint pair`.
+
+**One printer? You’re done.** Clawprint opens the camera and job directly. **All printers** appears only when your device can see two or more machines.
+
+To [add or share a printer](QUICKSTART.md#add-a-second-printer), choose **Add printer** in the browser or the iPhone’s **…** menu. Run the command it shows on the server. You can connect another H2C or share one already on the server with this device.
+
+The browser dashboard comes with the server. iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Additional printers on those clients need matching preview builds. Hosted notifications for additional printers also need an updated relay.
 
 <details>
 <summary>Run the development checks</summary>

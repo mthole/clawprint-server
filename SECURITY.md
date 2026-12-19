@@ -17,6 +17,8 @@
 
 All newly paired clients can see the original machine within their role. Access to each additional machine is opt-in for each credential. A read grant never authorizes edits or printer commands. Granting `--edit` to a phone or editor allows inventory changes and any controls enabled by policy. A shared proxy bearer represents one principal. Anyone who holds it shares its grants.
 
+**Add printer** shows the current phone or browser’s short ID, the same one listed by `./clawprint devices` or `./clawprint viewers`. The ID cannot authenticate a client. Before running `./clawprint printers connect`, check the ID on the intended device and review the terminal prompt. Only a server operator can add or share a printer. New access is read-only and existing grants are preserved. Enter the printer’s LAN code only in the server’s hidden prompt.
+
 Disabling a printer suspends access and monitoring. Removing it retires its identifier and grants and removes its installer-managed access code. Its historical records remain in the data volume. These actions send no physical stop command. Protect backups, including those made before migration. For a lost phone or browser, revoke its entire credential.
 
 ## Viewer access

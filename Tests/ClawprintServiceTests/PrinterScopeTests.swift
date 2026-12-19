@@ -17,6 +17,23 @@ struct PrinterScopeTests {
         let printers: [Item]
     }
 
+    @Test func setupShowsOnlyThisClientsPublicOperatorIDEvenWithNoPrinters() async throws {
+        let code = "synthetic browser or phone session"
+        let suffix = String(Pairing.digest(code).prefix(12))
+        for (role, expected) in [("device", suffix), ("editor", "editor-" + suffix), ("web", "web-" + suffix),
+                                ("proxy", nil), ("camera", nil), ("ha", nil)] {
+            let principal = PrinterPrincipal(kind: role, credential: code, canEdit: true)
+            let list = await PrinterList([], for: principal, instance: "example")
+            let body = try JSONEncoder().encode(list)
+            let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            #expect(json["setupClient"] as? String == expected)
+            #expect(!String(decoding: body, as: UTF8.self).contains(code))
+            #expect(!String(decoding: body, as: UTF8.self).contains(Pairing.digest(code)))
+            let home = await PrinterList([], for: principal, instance: "example", home: true)
+            #expect(!String(decoding: try JSONEncoder().encode(home), as: UTF8.self).contains("setupClient"))
+        }
+    }
+
     @Test func theFirstPrinterIsPermanentAndGrantsDoNotFollowNames() async throws {
         let a = APITests.Sent(), b = APITests.Sent()
         var (original, root) = try APITests().make(a)

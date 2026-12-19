@@ -54,10 +54,19 @@ struct PrinterPrincipal: Sendable {
     let key: String
     let canEdit: Bool
     let isPhone: Bool
+    /// The same non-secret, abbreviated ID the owner sees in devices or viewers.
+    /// Only local operator commands can grant access with it.
+    let setupClient: String?
     let valid: @Sendable () -> Bool
 
     init(kind: String, credential: String, canEdit: Bool, valid: @escaping @Sendable () -> Bool = { true }) {
-        self.key = Pairing.digest(kind + "-" + Pairing.digest(credential))
+        let digest = Pairing.digest(credential)
+        self.key = Pairing.digest(kind + "-" + digest)
+        switch kind {
+        case "device": setupClient = String(digest.prefix(12))
+        case "web", "editor": setupClient = kind + "-" + digest.prefix(12)
+        default: setupClient = nil
+        }
         self.canEdit = canEdit
         self.isPhone = kind == "device" || kind == "proxy"
         self.valid = valid

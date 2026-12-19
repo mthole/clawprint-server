@@ -18,13 +18,18 @@ def check():
     script = Path(__file__).with_name("browser.cjs")
     with subprocess.Popen(["node", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:
-            json.dump(dict(url=t.BASE, a=a, b=b, editor=editor["Cookie"], viewer=viewer["Cookie"]), proc.stdin)
+            json.dump(dict(url=t.BASE, a=a, b=b, editor=editor["Cookie"], viewer=viewer["Cookie"],
+                           editorID=principals[1], viewerID=principals[2]), proc.stdin)
             proc.stdin.write("\n")
             proc.stdin.flush()
             for line in proc.stdout:
                 if line.strip() == "REVOKE":
                     t.operator("printers", "revoke", b, principals[1])
                     proc.stdin.write("REVOKED\n")
+                    proc.stdin.flush()
+                elif line.strip() == "SHARE":
+                    t.operator("printers", "share", b, principals[1])
+                    proc.stdin.write("SHARED\n")
                     proc.stdin.flush()
                 elif line.startswith("PASS"):
                     print(line.strip(), flush=True)
