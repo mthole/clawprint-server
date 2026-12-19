@@ -26,7 +26,7 @@ struct EditorTests {
             """.utf8))
     }
 
-    let running = Data(#"{"print":{"command":"push_status","msg":0,"task_id":"11","subtask_name":"Box","gcode_state":"RUNNING","lights_report":[{"node":"chamber_light","mode":"off"}],"ams":{"tray_exist_bits":"1","ams":[{"id":0,"tray":[{"id":0,"tray_type":"PLA","tray_color":"001122FF","remain":-1,"tag_uid":"0000000000000000","tray_uuid":"00000000000000000000000000000000"}]}]}}}"#.utf8)
+    let running = Data(#"{"print":{"command":"push_status","msg":0,"task_id":"11","subtask_name":"Box","gcode_state":"RUNNING","lights_report":[{"node":"chamber_light","mode":"off"}],"ams":{"tray_exist_bits":"1","ams":[{"id":0,"dry_setting":{"dry_temperature":45,"dry_duration":8},"tray":[{"id":0,"tray_type":"PLA","tray_color":"001122FF","remain":-1,"tag_uid":"0000000000000000","tray_uuid":"00000000000000000000000000000000"}]}]}}}"#.utf8)
 
     @Test func previewIsScopedAndOneTimeAndChecksFreshness() async throws {
         let sent = APITests.Sent()

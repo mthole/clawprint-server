@@ -61,6 +61,7 @@ struct ControlState: Equatable, Sendable {
     }
     struct Unit: Equatable {
         let id: Int
+        let canDry: Bool
         let drying: Bool
         let target: Int?
         let hours: Int?
@@ -78,7 +79,7 @@ struct ControlState: Equatable, Sendable {
         name = p.jobName
         lamp = p.chamberLightOn
         units = p.ams.map { u in
-            Unit(id:u.id,drying:u.drying != nil,target:u.drying?.temperature,hours:u.drying?.hours,
+            Unit(id:u.id,canDry:u.supportsDrying == true,drying:u.drying != nil,target:u.drying?.temperature,hours:u.drying?.hours,
                  bays:u.trays.map { t in
                     Bay(slot:t.id,occupied:t.occupied,tagged:t.tagged,profile:t.profileID,
                         material:t.type,color:t.color,variant:t.variantID,measured:t.remainPercent != nil)

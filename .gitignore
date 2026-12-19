@@ -8,6 +8,7 @@ secrets/
 dist/
 *.key
 *.pem
+!Sources/ClawprintService/PrinterRoots.pem
 *.p8
 *.log
 __pycache__/

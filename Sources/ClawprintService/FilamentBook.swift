@@ -237,6 +237,7 @@ struct FilamentBook: Codable, Equatable, Sendable {
             cycle.above = nil
             return (text, nil)
         }
+        guard unit.supportsDrying == true else { return wait("No dryer reported") }
         guard ui.dryingOwned, ui.autoDry, ui.units.contains(unit.id) else { return wait("Manual only") }
         guard !ui.holds.contains(unit.id) else { return wait("Held after stop") }
         guard let source else { return wait("Waiting for material data") }

@@ -20,7 +20,7 @@ public struct HTTPAPI: Sendable {
     public var behindProxy = false
     public var unitNames: [String:String] = [:]
     public var relay: NotificationRelay?
-    public var name = "H2C"
+    public var name = "Bambu Lab"
     public var commandsEnabled = true
     public var pushesEnabled = true
     var direct: DirectAudience?
@@ -62,7 +62,10 @@ public struct HTTPAPI: Sendable {
         switch command {
         case .setMaterial(let change): return change.refusal(printer)
         case let .startDrying(id, temperature, hours, _):
-            guard let unit = printer?.ams.first(where: { $0.id == id }), unit.drying == nil,
+            guard let unit = printer?.ams.first(where: { $0.id == id }), unit.supportsDrying == true else {
+                return "This AMS has not reported a dryer."
+            }
+            guard unit.drying == nil,
                   unit.kind.dryingTemperatures.contains(temperature), (1...24).contains(hours),
                   unit.trays.contains(where: { $0.occupied == true }) else {
                 return "Check the loaded spools, temperature and drying time."
@@ -70,6 +73,7 @@ public struct HTTPAPI: Sendable {
             return nil
         case let .stopDrying(id):
             return printer?.ams.first(where: { $0.id == id })?.drying == nil ? "This unit is not drying." : nil
+        case .chamberLight where printer?.chamberLightOn == nil: return "No light is reported by this printer."
         case .pause where ![.running, .prepare].contains(state): return "The printer isn't printing."
         case .resume where state != .pause: return "The print isn't paused."
         case .stop where printer?.isPrinting != true: return "There's no print to stop."
@@ -238,7 +242,7 @@ public struct HTTPAPI: Sendable {
                 printer: report.printer,
                 online: report.recent(at:.now,within:120),
                 lastReportAt: report.last,
-                cameraPath: "\(base)/stream.m3u8",
+                cameraPath: api.camera?.framesOnly == true ? "" : "\(base)/stream.m3u8",
                 framePath: "\(base)/frame.jpeg"
             )
             status.printerName = api.name
@@ -248,7 +252,10 @@ public struct HTTPAPI: Sendable {
             status.printer?.cameraURL = nil
             status.printer?.jobFile = nil
             var features = editable ? ["inventory"] : ["readOnly"]
-            if api.camera != nil { features.append("camera") }
+            if let camera = api.camera {
+                features.append("camera")
+                if camera.framesOnly { features.append("cameraJPEG") }
+            }
             if scoped && editable && api.commandsEnabled { features.append("controlsConfigured") }
             if api.commandsEnabled && editable && (!scoped || report.recent(at: .now, within: 12)) { features.append("controls") }
             if api.pushesEnabled { features.append("push") }
@@ -260,7 +267,7 @@ public struct HTTPAPI: Sendable {
             // Existing reverse-proxy deployments have their own rack labels and
             // support the entire legacy feature set. Preserve that client contract.
             let legacy = !scoped && api.pairing == nil && api.commandsEnabled && api.pushesEnabled && api.usageEnabled
-            status.serverFeatures = legacy ? nil : features
+            status.serverFeatures = legacy && api.camera?.framesOnly != true ? nil : features
             var activityRunID: String?
             if status.online, let printer = status.printer,
                let value = request.headers.first(where: { $0.name.canonicalName == "x-clawprint-apns" })?.value,

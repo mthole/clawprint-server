@@ -297,7 +297,7 @@ const editorUI = (() => {
   }
   function dry(unit,line) {
     if(!current?.editor?.controls || unit.number==null) return;
-    if(!unit.drying && !unit.trays.some(t=>!t.empty)) return;
+    if(!unit.drying && (!unit.canDry || !unit.trays.some(t=>!t.empty))) return;
     const active=!!unit.drying;
     line.classList.add('managed');
     if(active) line.children[1].classList.add('time-left');

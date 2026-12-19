@@ -1,0 +1,10 @@
+# Test-only camera trust store. Only synthetic *public* test certificates
+# are exposed to this isolated server. No overrides exist in a real install.
+services:
+  server:
+    volumes:
+      - ${CLAWPRINT_TEST_BUNDLE:?}:/app/ClawprintServer_ClawprintService.resources:ro
+  fixture-b:
+    environment:
+      SIMULATE_SERIAL: 039MOCKBAMBU002
+      SIMULATE_FRAMES: "1"

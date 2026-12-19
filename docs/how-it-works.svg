@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="395" viewBox="0 0 608 316" role="img" aria-labelledby="title desc">
-  <title id="title">How Clawprint connects to your H2C</title>
-  <desc id="desc">At home, Clawprint on Linux reads H2C and AMS reports and shares one video feed with iPhone, web browsers and Home Assistant. A separately paired editor browser can also update inventory and send enabled controls. An optional second path sends print events through the Clawprint relay and Apple to the same phone.</desc>
+  <title id="title">How Clawprint connects to your Bambu Lab printer</title>
+  <desc id="desc">At home, Clawprint on Linux reads printer and AMS reports and shares one camera feed with iPhone, web browsers and Home Assistant. A separately paired editor browser can also update inventory and send enabled controls. An optional second path sends print events through the Clawprint relay and Apple to the same phone.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-anchor: middle; font-size: 22px; font-weight: 600; fill: #192e41 }
     .link { stroke: #156b76; stroke-width: 3; fill: none }
@@ -11,7 +11,7 @@
   </style>
   <rect width="608" height="316" rx="15" fill="#f1f6f8"/>
   <g stroke-linecap="round" stroke-linejoin="round">
-    <!-- H2C and four AMS bays -->
+    <!-- Printer and optional AMS -->
     <g transform="translate(52 18)">
       <path d="M8 24V13Q8 3 19 3H59Q70 3 70 13V24" class="outline"/>
       <path d="M21 13v9" stroke="#da6037" stroke-width="9"/>
@@ -43,7 +43,7 @@
       <path d="M24 28a15 15 0 1 1-15 15" stroke="#188577" stroke-width="6" fill="none"/>
       <path d="M14 68h20" stroke="#92b3bf" stroke-width="4"/>
     </g>
-    <text x="91" y="136">H2C + AMS</text>
+    <text x="91" y="136">Printer + AMS</text>
     <text x="304" y="136">Clawprint Server</text>
     <text x="519" y="136">iPhone</text>
     <!-- Local clients share one camera source -->

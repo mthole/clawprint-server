@@ -106,8 +106,9 @@ public actor Monitor {
         let gap = lastReportAt.map { now.timeIntervalSince($0) } ?? .infinity
         if awaitingBaseline {
             var incoming = PrinterState()
-            guard (try? incoming.apply(data: payload)) == .status, incoming.raw["msg"]?.int == 0,
-                  incoming.raw["gcode_state"] != nil else { return [] }
+            guard (try? incoming.apply(data: payload)) == .status,
+                  incoming.raw["gcode_state"]?.string?.isEmpty == false else { return [] }
+            guard PrinterState.isFullReport(incoming.raw) else { return [] }
             state = incoming
             awaitingBaseline = false
         } else {

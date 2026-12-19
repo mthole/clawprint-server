@@ -1,15 +1,15 @@
-# Clawprint for H2C
+# Clawprint for Bambu Lab printers
 
 **Already have the installer?** Start at [Install](#install). For the 0.7 development preview, use [the preview build instructions](https://github.com/mthole/clawprint-server/tree/feature/multiple-printers#test-the-multi-printer-preview) or a matching preview kit. The [published Linux release](https://github.com/mthole/clawprint-server/blob/main/README.md) supports a single printer.
 
-Monitor an H2C in LAN Only mode on your iPhone and in a browser. Add the camera, spool balances and drying status to Home Assistant with its own read-only account. The Linux server runs on your network and uses the printer’s LAN access code.
+Monitor a Bambu Lab printer in LAN Only mode on your iPhone and in a browser. Add the camera, spool balances and drying status to Home Assistant with its own read-only account. The Linux server runs on your network and uses the printer’s LAN access code.
 
 ## Before you start
 
 - Use a Linux host (amd64 or arm64) with Docker Engine, Compose v2.20 or later, curl, tar and sha256sum. Keep the host awake.
-- Use a trusted home network. The phone must reach the host on TCP 8443. The host must reach the printer on TCP 8883 and 322. Never forward these ports from the internet.
-- Have your H2C’s local IP address, serial number and LAN access code handy. Reserve the host and printer IPs in your router if you can.
-- **Monitor first.** Try the existing printer mode with Developer Mode off. LAN Only should suffice for reports. For video, check **Settings → LAN Only → LAN Only Liveview**. [Some H2C firmware](https://bambubar.app/printers/h2c) also permits both while cloud-connected, so you can try this before giving up Bambu Handy. Enabling LAN Only disconnects Handy.
+- Use a trusted home network. The phone must reach the host on TCP 8443. The host needs TCP 8883 for local reports. For the optional camera, allow TCP 6000 for A1, A1 mini, P1P and P1S, or TCP 322 for printers with LAN video. Never forward these ports from the internet.
+- Have your printer’s local IP address, serial number and LAN access code handy. Reserve the host and printer IPs in your router if you can.
+- **Monitor first.** Try the existing printer mode with Developer Mode off. LAN Only should suffice for reports. For video, check **Settings → LAN Only → LAN Only Liveview** if available. [Some H2C firmware](https://bambubar.app/printers/h2c) also permits both while cloud-connected, so you can try this before giving up Bambu Handy. Enabling LAN Only disconnects Handy.
 - For the phone, use the **Clawprint 0.2 beta (build 4 or later)** through TestFlight on iOS 27 or later. You can open the web dashboard before the invitation arrives.
 
 ## Install
@@ -28,13 +28,13 @@ Give the printer up to a minute to report, then check the connection.
 ./clawprint doctor --camera
 ```
 
-The check should confirm HTTPS, show how many AMS units reported, and receive a JPEG. One AMS and one AMS HT count as **two** units. The check discards the image. To check reports without the camera, run `./clawprint doctor`. If only the video check fails, you can still pair and use status and alerts.
+The check should confirm HTTPS, show how many AMS units reported, and receive a JPEG. Zero AMS units is fine. One AMS and one AMS HT count as **two** units. The check discards the image. To check reports without the camera, run `./clawprint doctor`. If only the video check fails, you can still pair and use status and alerts.
 
 ## Web dashboard
 
 Run `./clawprint web` in the installer folder. Open the printed HTTPS address and compare the server’s SHA-256 fingerprint with the certificate shown by your browser before proceeding through a local certificate warning. Stop if you can’t verify it. Enter the code on that page within five minutes. A new code replaces the previous unused one for the same role.
 
-The default **View only** dashboard shows the camera, current print, temperatures and AMS trays. Tap a spool for details. If live video stops, the dashboard tries to show dated snapshots while it reconnects. Close the tab or sign out when you’re done. Each browser session lasts up to 30 days and is independent of the iPhone app.
+The default **View only** dashboard shows the camera, current print, temperatures and AMS trays. Tap a spool for details. A1 and P1 cameras show timestamped snapshots that refresh automatically. If live video stops on other models, the dashboard tries to show dated snapshots while it reconnects. Close the tab or sign out when you’re done. Each browser session lasts up to 30 days and is independent of the iPhone app.
 
 For your own trusted computer, run `./clawprint web --edit`. Choose **Editor** at sign-in or select **View only** in the dashboard header and enter the new code. A code works only for the selected role. An editor can update local inventory and dismiss or restore active printer warnings in Clawprint. Dismissal is shared across clients. You can still see what the printer reports, and a warning that clears and returns appears again. Blocking conditions stay visible.
 
@@ -73,7 +73,7 @@ If scanning is awkward, maximize Terminal before running the command again. An 8
 
 ## Add a second printer
 
-The preview supports up to four H2Cs on one Linux host. Each device pairs once. If it sees just one printer, it opens that printer directly. **All printers** appears when it can see at least two. A tab already showing a printer stays there. A link to a removed or unavailable printer never opens a different camera.
+The preview supports up to four compatible Bambu Lab printers, including mixed models, on one Linux host. Each device pairs once. If it sees just one printer, it opens that printer directly. **All printers** appears when it can see at least two. A tab already showing a printer stays there. A link to a removed or unavailable printer never opens a different camera.
 
 ### From the app or dashboard
 
@@ -81,7 +81,7 @@ The preview supports up to four H2Cs on one Linux host. Each device pairs once. 
 2. Choose **Add printer**. On the iPhone, open **…**. In a desktop browser, look in the top bar. On a narrow screen, use the footer or the access button. If there are no visible printers, choose **Add printer** on the empty screen. With multiple printers, use **+** on **All printers**.
 3. In the Clawprint folder on Linux, run the command shown on that device. It looks like `./clawprint printers connect a2c7c6f59a48`. Check that the terminal shows the correct device ID. The server owner must confirm access.
 4. Choose one of the following paths.
-   - **New printer** — Press Return, then enter its private IPv4 address, serial number and display name. Confirm and enter the LAN code at the hidden prompt. Clawprint verifies the H2C and briefly reconnects monitoring. Printing continues.
+   - **New printer** — Press Return, then enter its private IPv4 address, serial number and display name. Confirm and enter the LAN code at the hidden prompt. Clawprint checks the printer’s status report and briefly reconnects monitoring. Printing continues.
    - **Existing printer** — Enter its listed ID. Confirm to share it without a restart. If it is disabled, first follow the enable instruction in the terminal.
 
 The new connection is view only. Existing permissions stay in place. Only the selected device receives access. Leave the guide open to see the new printer, then check its name, video and AMS against the physical machine. If you have the 0.6.0 server or iPhone build 7, the guided flow needs the matching preview versions.
@@ -163,10 +163,10 @@ Run `./clawprint devices` to list device IDs and pairing dates in UTC. Generate 
 
 ## Options after the test
 
-For pause, stop and AMS control, the H2C normally needs **LAN Only → Developer Mode** in addition to the Clawprint controls setting. This relaxes [Bambu’s authorization checks](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) for local software. Use only on a trusted network. Optional file access can also depend on firmware permissions. Editing a local balance, viewing history and receiving alerts require no printer control privileges.
+For pause, stop and AMS control, some firmware, including on the H2C, needs **LAN Only → Developer Mode** in addition to the Clawprint controls setting. This relaxes [Bambu’s authorization checks](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) for local software. Use only on a trusted network. Optional file access can also depend on firmware permissions. Editing a local balance, viewing history and receiving alerts require no printer control privileges.
 
 - `./clawprint controls on` allows **every paired phone and editor browser** to send supported printer commands. Review `./clawprint devices` and `./clawprint viewers` first. To block them, run `./clawprint controls off`.
-- Automatic drying starts disabled. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
+- Automatic drying starts disabled. Only units with drying capability offer heating controls. An ordinal humidity level (1–5) cannot trigger drying. It additionally requires an explicit choice of units and threshold in **Filament & drying → Auto-dry**. The local policy requires 30 continuous minutes above the threshold and a verified material plan for every occupied tray. Untagged rolls block automatic starts. Leave it off if another system manages drying. Disabling automatic starts does not stop an active cycle.
 - To track a roll that lacks a printer estimate, tap it and enter the original net weight and current balance. For optional print file estimates, run `./clawprint usage on`, then enable deductions in **Filament & drying**. TCP 990 and passive FTPS data connections must work from the Docker host. A shortage check needs a matching slice, plate and tray mapping. A deduction also needs a successful finish and an unchanged roll or a [confirmed replacement](#after-a-runout). For [internal storage](#prints-on-internal-storage) you can supply an estimate from Studio. Missing or ambiguous usage is held for review. This feature is experimental. Compare estimated usage with the slicer before relying on it. Choose one inventory system for deductions.
 
 Changing server options restarts the relay briefly. Do this between jobs. These commands never intentionally stop a print.
@@ -255,7 +255,7 @@ Check for a Docker subnet that overlaps the printer’s network, especially on h
 <details>
 <summary>No camera</summary>
 
-Check LAN video access and TCP 322. Close other live viewers, then run `./clawprint doctor --camera`.
+Check TCP 6000 for A1 and P1 snapshot cameras, or LAN video access and TCP 322 for other models. Confirm the printer serial if snapshots fail. Close other live viewers, then run `./clawprint doctor --camera`.
 
 </details>
 

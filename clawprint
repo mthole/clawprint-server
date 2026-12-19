@@ -10,7 +10,7 @@ image="clawprint-server:$version"
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-Clawprint for H2C on Linux
+Clawprint for Bambu Lab printers on Linux
 
   ./clawprint setup               Configure a new server or change the printer code
   ./clawprint doctor [--camera]   Check HTTPS, printer reports and optional still
@@ -20,8 +20,8 @@ Clawprint for H2C on Linux
   ./clawprint web --edit          Pair a browser for controls and inventory
   ./clawprint printers            List short IDs, access and camera preferences
   ./clawprint printers list --full  Include full IDs for camera URLs
-  ./clawprint printers connect CLIENT  Add or share an H2C for one paired device
-  ./clawprint printers add        Add another H2C privately
+  ./clawprint printers connect CLIENT  Add or share a printer for one paired device
+  ./clawprint printers add        Add another printer privately
   ./clawprint printers grant ID CLIENT [--edit]  Give this client access
   ./clawprint printers revoke ID CLIENT          Revoke this printer only
   ./clawprint printers rename ID NAME            Change the display name
@@ -106,7 +106,7 @@ setup() {
     if [ -e .env ]; then
         confirm "This replaces the printer connection for this SAME printer, disables controls and usage, and keeps its history and devices."
     fi
-    echo "Use values from your H2C. The printer access code stays on your server."
+    echo "Use values from your Bambu Lab printer. The printer access code stays on your server."
     printf 'Printer IPv4 address > '
     read -r printer
     validate_ip "$printer"
@@ -120,14 +120,14 @@ setup() {
     read -r serial
     printf '%s\n' "$serial" | grep -Eq '^[A-Za-z0-9]{8,32}$' || fail "Check the printer serial."
     if [ -f .env ]; then
-        grep -Fxq "PRINTER_SERIAL=$serial" .env || fail "The original serial is fixed. Use ./clawprint printers add for another H2C."
+        grep -Fxq "PRINTER_SERIAL=$serial" .env || fail "The original serial is fixed. Use ./clawprint printers add for another printer."
         if ! grep -Fxq "CLAWPRINT_HOST=$server" .env; then
             echo "The host address changed. Run ./clawprint rotate after setup and pair again."
         fi
     fi
-    printf 'Printer display name [H2C] > '
+    printf 'Printer display name [Bambu Lab] > '
     read -r name
-    name="${name:-H2C}"
+    name="${name:-Bambu Lab}"
     printf '%s\n' "$name" | LC_ALL=C grep -Eq '^[A-Za-z0-9 _.-]{1,40}$' || fail "Use letters, numbers, spaces, dashes, dots or underscores."
     prepare_image
     [ -t 0 ] || fail "Run setup interactively so the access code stays private."
@@ -191,7 +191,7 @@ printers() {
                 [ "$#" -eq 2 ] || fail "Copy the command from Add printer on your phone or browser."
                 recipient=$2
                 operator printers choices "$recipient" </dev/null
-                printf 'Press Return to add a new H2C, or enter a printer ID to share it > '
+                printf 'Press Return to add a new printer, or enter a printer ID to share it > '
                 read -r existing
                 if [ -n "$existing" ]; then
                     confirm "Give $recipient read-only access to printer $existing? Existing permissions will be preserved."
@@ -204,7 +204,7 @@ printers() {
             else
                 [ "$#" -eq 2 ] || fail "Use ./clawprint printers update ID."
             fi
-            printf 'H2C IPv4 address > '
+            printf 'Printer IPv4 address > '
             read -r address
             validate_ip "$address"
             if [ "$1" = add ]; then
@@ -216,7 +216,7 @@ printers() {
             if [ -n "$recipient" ]; then
                 echo "Only $recipient will get access to view the new printer. Controls and usage tracking will stay off."
             fi
-            confirm "This verifies the H2C and briefly restarts monitoring for all printers. Printing continues."
+            confirm "This verifies the printer and briefly restarts monitoring for all printers. Printing continues."
             printf 'LAN access code (hidden) > '
             mode=$(stty -g)
             trap 'stty "$mode"' EXIT

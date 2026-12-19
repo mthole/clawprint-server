@@ -8,7 +8,7 @@ const lines=input[Symbol.asyncIterator]();
 const path=require('node:path');
 
 async function run() {
-  const {url,a,b,editor,viewer,editorID,viewerID}=JSON.parse((await lines.next()).value);
+  const {url,a,b,editor,viewer,editorID,viewerID,mixed}=JSON.parse((await lines.next()).value);
   assert(/^https:\/\/127\.0\.0\.1:\d+$/.test(url));
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
   const errors=[];
@@ -28,15 +28,50 @@ async function run() {
     assert(await page.evaluate(()=>[...document.querySelectorAll('dialog[open]')].every(d=>
       d.scrollWidth<=d.clientWidth && d.getBoundingClientRect().right<=innerWidth)),
       name+' has dialog overflow at '+width);
-    if(process.env.CLAWPRINT_SCREENSHOTS) await page.screenshot({
-      path:path.join(process.env.CLAWPRINT_SCREENSHOTS,name+'-'+width+'.png'),fullPage:true
-    });
+    if(process.env.CLAWPRINT_SCREENSHOTS){
+      // Capture using a single compositor surface even with fast camera updates.
+      const height = await page.evaluate(()=>document.documentElement.scrollHeight);
+      await page.setViewportSize({width,height});
+      await page.screenshot({
+        path:path.join(process.env.CLAWPRINT_SCREENSHOTS,name+'-'+width+'.png'),animations:'disabled'
+      });
+      await page.setViewportSize({width,height:width<600?844:840});
+    }
   }
   try{
     const context=await session(editor), list=await context.newPage();
     await list.goto(url);
     await list.waitForSelector('.printer-tile:nth-child(2)');
     assert(await list.locator('#add-printer').isVisible());
+    if(mixed){
+      for(const width of [1280,390]) await checkSize(list,width,'families');
+      let live=0, frames=0;
+      list.on('request',req=>{
+        if(req.url().endsWith('.m3u8')) live++;
+        if(req.url().endsWith('/frame.jpeg')) frames++;
+      });
+      await list.locator('.printer-open[href="/?printer='+b+'"]').click();
+      await list.waitForFunction(()=>document.querySelector('#still').naturalWidth>0);
+      assert(await list.locator('#try-live').isHidden());
+      assert(await list.locator('#still-note').isHidden());
+      assert((await list.locator('#live').textContent()).startsWith('Snapshot · '));
+      assert.deepEqual(await list.locator('#readings dt').allTextContents(),['Nozzle','Bed']);
+      const body=await list.locator('body').innerText();
+      assert(body.includes('3/5'));
+      assert(!/Door open|Door closed|Chamber|Start drying|Light off|Left nozzle|Right nozzle|Video interrupted/i.test(body));
+      assert.equal(await list.locator('button[aria-label*="drying"],.chip.light').count(),0);
+      for(const width of [1280,768,390,320]) await checkSize(list,width,'mixed');
+      await list.locator('#theme').click();
+      await checkSize(list,390,'mixed-dark');
+      await list.waitForResponse(r=>r.url().endsWith('/frame.jpeg')&&r.ok());
+      assert(frames>=2 && live===0);
+      await list.goto(url+'/?printer='+a);
+      await list.waitForFunction(()=>document.querySelector('#video').videoWidth>0);
+      assert.deepEqual(await list.locator('#readings dt').allTextContents(),['Left nozzle','Right nozzle','Bed','Chamber']);
+      assert.deepEqual(errors,[]);
+      console.log('PASS • two camera types, two or four temperature cells, no unsupported buttons at 320 to 1280 px');
+      return;
+    }
     const cards=list.locator('.printer-open');
     assert.equal(await cards.count(),2);
     assert.equal(await cards.first().getAttribute('href'),'/?printer='+b);

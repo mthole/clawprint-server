@@ -192,7 +192,7 @@ extension HTTPAPI {
             let permit = api.scope?.permit(reader)
             guard api.scope == nil || permit != nil else { return Response(status: .notFound) }
             let path = context.parameters.getCatchAll().joined(separator: "/")
-            if path == "stream.ts", let live = api.camera?.video {
+            if path == "stream.ts", api.camera?.framesOnly != true, let live = api.camera?.video {
                 let id: String
                 let first: LiveVideo.Segment
                 do { (id, first) = try await live.subscribe() }
@@ -222,7 +222,8 @@ extension HTTPAPI {
     /// Phones, dashboards and external camera clients use the same named source.
     /// Reauthorize every request including each relative HLS resource.
     func video(_ rest: String, query: String?) async throws -> Response {
-        guard let camera, let resource = VideoResource(rest, query: query) else { return Response(status: .notFound) }
+        guard let camera, let resource = VideoResource(rest, query: query),
+              !camera.framesOnly || resource == .still else { return Response(status: .notFound) }
         do {
             let data: Data
             let type: String

@@ -22,7 +22,7 @@ services:
       CLAWPRINT_CAMERA_MODE: "${CLAWPRINT_CAMERA_MODE:-on-demand}"
       CLAWPRINT_TLS: /data/tls
       PRINTER_HOST: "${PRINTER_HOST:?Run ./clawprint setup}"
-      PRINTER_NAME: "${PRINTER_NAME:-H2C}"
+      PRINTER_NAME: "${PRINTER_NAME:-Bambu Lab}"
       PRINTER_SERIAL: "${PRINTER_SERIAL:?Run ./clawprint setup}"
       PRINTER_ACCESS_CODE_FILE: /printer/code
       GO2RTC_URL: http://127.0.0.1:1984

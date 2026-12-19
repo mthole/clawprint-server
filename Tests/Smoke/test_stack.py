@@ -31,8 +31,9 @@ ENV = dict(os.environ, CLAWPRINT_HOST=HOST, CLAWPRINT_PORT=str(PORT),
 
 
 def compose(*args, data=None):
+    frames = ["-f", "Tests/Smoke/frames.yaml"] if ENV.get("CLAWPRINT_TEST_BUNDLE") else []
     return subprocess.check_output(["docker", "compose", "--env-file", "/dev/null", "-p", PROJECT,
-            "-f", "compose.yaml", "-f", "Tests/Smoke/compose.yaml", *args],
+            "-f", "compose.yaml", "-f", "Tests/Smoke/compose.yaml", *frames, *args],
             env=ENV, cwd=ROOT, input=data, timeout=240)
 
 

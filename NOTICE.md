@@ -6,4 +6,6 @@ Exact Swift dependencies are listed in [Package.resolved](Package.resolved). Top
 
 The Compose project separately pulls [go2rtc](https://github.com/AlexxIT/go2rtc) by immutable image digest. That image includes its own [FFmpeg](https://ffmpeg.org/legal.html) distribution. Clawprint does not redistribute the camera image or Bambu Lab firmware.
 
+The frame camera uses the [OpenBambuAPI video protocol notes](https://github.com/Doridian/OpenBambuAPI/blob/main/video.md). The five public Bambu Lab printer trust anchors in `PrinterRoots.pem` match the certificates in Bambu Studio’s `cert/printer.cer` and [OpenBambuAPI’s public bundle](https://github.com/Doridian/OpenBambuAPI/blob/main/examples/ca_cert.pem). They apply only to the TLS snapshot reader.
+
 The browser monitor includes the unmodified light build of [hls.js 1.7.5](https://github.com/video-dev/hls.js/tree/v1.7.5) under the Apache License 2.0. Its upstream copyright notice and license are in the image at `/app/licenses/hls.js/LICENSE`.

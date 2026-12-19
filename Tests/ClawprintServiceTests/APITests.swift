@@ -115,6 +115,10 @@ import Testing
             }
             let light = try ClawprintAPI.encoder.encode(PrinterCommand.chamberLight(on: true))
             try await client.execute(uri: "/v1/commands", method: .post, headers: auth, body: ByteBuffer(bytes: light)) {
+                #expect($0.status == .conflict)
+            }
+            await api.monitor.receive(EditorTests().running, at: .now)
+            try await client.execute(uri: "/v1/commands", method: .post, headers: auth, body: ByteBuffer(bytes: light)) {
                 #expect($0.status == .accepted)
             }
             let tooHot = try ClawprintAPI.encoder.encode(PrinterCommand.startDrying(ams: 0, temperature: 90, hours: 2))
@@ -164,7 +168,9 @@ import Testing
         s.gcodeState = .finish
         #expect(HTTPAPI.refusal(for: .stop, printer: s, alertTask: nil) != nil)
         #expect(HTTPAPI.refusal(for: .stop, printer: nil, alertTask: nil) != nil)
-        #expect(HTTPAPI.refusal(for: .chamberLight(on: false), printer: nil, alertTask: nil) == nil)
+        #expect(HTTPAPI.refusal(for: .chamberLight(on: false), printer: nil, alertTask: nil) != nil)
+        s.chamberLightOn = true
+        #expect(HTTPAPI.refusal(for: .chamberLight(on: false), printer: s, alertTask: nil) == nil)
     }
 
     @Test func cameraRelayOnlyServesTheStream() {

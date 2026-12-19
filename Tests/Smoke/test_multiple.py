@@ -66,7 +66,7 @@ def restart():
               "--force-recreate", "server", "camera")
 
 
-def boot():
+def boot(mixed=False):
     assert t.PROJECT.startswith("clawprint-test-") and t.HOST == "127.0.0.1"
     t.ENV.update(COMPOSE_PROFILES="twin", CLAWPRINT_TEST_STORAGE="1", CLAWPRINT_TEST_COMMANDS="1",
                  CLAWPRINT_CONTROLS="1", CLAWPRINT_USAGE="1", CLAWPRINT_RELAY="0")
@@ -97,8 +97,10 @@ def boot():
     a = old["printers"][0]["id"]
     addr = t.compose("exec", "-T", "fixture-b", "python3", "-c",
                      "import socket;print(socket.gethostbyname('fixture-b'))").decode().strip()
-    extra = f"Lab H2C\n{addr}\nEXAMPLEH2C00002\n{second}\n".encode()
-    rejected("printers", "add", data=extra.replace(b"00002\n", b"00001\n"))
+    serial = "039MOCKBAMBU002" if mixed else "EXAMPLEH2C00002"
+    name = "Studio A1" if mixed else "Lab H2C"
+    extra = f"{name}\n{addr}\n{serial}\n{second}\n".encode()
+    rejected("printers", "add", data=extra.replace(serial.encode(), b"EXAMPLEH2C00001"))
     t.compose("exec", "-T", "server", "/app/entrypoint", "printers", "add", data=extra)
     rejected("printers", "add", data=extra)
     b = t.operator("printers", "list").decode().splitlines()[1].split()[0]
@@ -118,9 +120,9 @@ def boot():
     assert [row.split()[0] for row in listing.splitlines()] == [a, b]
     assert all(private not in listing for private in (second, addr, "EXAMPLEH2C"))
     rejected("printers", "list", "--typo")
-    assert one["label"] != two["label"] and one["name"] == two["name"] == "Lab H2C"
+    assert one["label"] != two["label"] and one["name"] == "Lab H2C" and two["name"] == name
     assert not any(two[k] for k in ("legacy", "writable", "controls", "usage", "notifications"))
-    assert not any(s in str(catalog) for s in (second, addr, "EXAMPLEH2C", "grant", "serial"))
+    assert not any(s in str(catalog) for s in (second, addr, "EXAMPLEH2C", serial, "grant", "serial"))
     web.fetch(f"{PHONE}/{b}/commands", phone, 403, {})
     web.fetch(f"{BROWSER}/{b}/status", editor, 404)
     web.fetch(f"{HOME}/{b}/status", ha, 404)
@@ -146,7 +148,8 @@ def boot():
     assert get(f"{BROWSER}/{b}/status", editor)["access"] == "editor"
     for service in ("server", "camera"):
         assert len(t.compose("ps", "-q", service).strip().splitlines()) == 1
-    print("PASS • one stack, two identical names, original credentials and explicit per-client grants", flush=True)
+    if not mixed:
+        print("PASS • one stack, two identical names, original credentials and explicit per-client grants", flush=True)
     return a, b, phone, editor, viewer, ha, camera, principals, extra
 
 

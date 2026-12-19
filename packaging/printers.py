@@ -183,7 +183,7 @@ def check_printer(host, serial, code):
                     require(not section.get(key) or section[key].upper() == serial.upper(), "Printer identity mismatch.")
             if report.get("command") == "push_status" and report.get("gcode_state"):
                 return
-    raise SystemExit("No matching status. Check this H2C's serial.")
+    raise SystemExit("No matching status. Check the printer serial.")
 
 
 def address_available(catalog, host, skip=None):
@@ -220,7 +220,7 @@ def choices(catalog, client):
         if record["removed"]:
             continue
         short = record["id"][:8]
-        name = record.get("name") or os.environ.get("PRINTER_NAME", "H2C")
+        name = record.get("name") or os.environ.get("PRINTER_NAME", "Bambu Lab")
         if not record["enabled"]:
             note = f"disabled · to restore, run ./clawprint printers enable {short}"
         elif record["id"] == catalog["legacyPrinterID"] or key in record["grants"]:
@@ -243,7 +243,7 @@ def share(catalog, printer, client):
 def add(catalog, client=None):
     recipient = setup_client(client) if client is not None else None
     records = [r for r in catalog["printers"] if not r["removed"]]
-    require(len(records) < 4, "This release supports up to four H2Cs per installation.")
+    require(len(records) < 4, "This release supports up to four printers per installation.")
     name, host, serial, code = (sys.stdin.readline(129).strip() for _ in range(4))
     name = name_for(name)
     fingerprint = digest(serial.upper())
@@ -272,7 +272,7 @@ def show(catalog, full=False):
         if p["removed"]:
             continue
         primary = p["id"] == catalog["legacyPrinterID"]
-        name = p.get("name") or os.environ.get("PRINTER_NAME", "H2C")
+        name = p.get("name") or os.environ.get("PRINTER_NAME", "Bambu Lab")
         state = "active" if p["enabled"] else "disabled"
         grants = "original clients" if primary else f"{len(p['grants'])} grants"
         controls = os.environ.get("CLAWPRINT_CONTROLS") == "1" and (primary or p["controls"])

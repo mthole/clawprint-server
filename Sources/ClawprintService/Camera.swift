@@ -42,23 +42,29 @@ public enum CameraMode: String, Sendable {
     }
 }
 
-/// The printer's camera, through the go2rtc sidecar: go2rtc holds the one RTSPS connection to
-/// the printer and fans it out (the printer stalls with three viewers of its own).
+/// One printer camera shared by all authorized viewers. Video models use go2rtc.
+/// Frame-only models share a single authenticated JPEG reader.
 ///
 /// Keeps a still per event for 24 hours, for the alerts' pictures.
 public actor Camera {
     public let go2rtc: URL
     public let stream: String
     nonisolated let video: LiveVideo
+    private nonisolated let frameCamera: FrameCamera?
+    nonisolated var framesOnly: Bool { frameCamera != nil }
     private let directory: URL
     private let http: HTTPClient
     private let session: CameraSession
     private var decoding: (session: UUID, task: Task<Data, Error>)?
     private var cached: (session: UUID, frame: Data, at: ContinuousClock.Instant)?
 
-    public init(go2rtc: URL, stream: String = "printer", dataDirectory: URL, http: HTTPClient = noRedirectClient, monitor: Monitor? = nil) throws {
+    public init(go2rtc: URL, stream: String = "printer", dataDirectory: URL, http: HTTPClient = noRedirectClient, monitor: Monitor? = nil, printer: Config? = nil) throws {
         let session = monitor?.videoSession ?? CameraSession(unmanaged: true)
         self.session = session
+        if let printer, PrinterFrames.usesJPEG(serial: printer.printerSerial) {
+            frameCamera = FrameCamera(host: printer.printerHost, serial: printer.printerSerial,
+                                      code: printer.accessCode, session: session)
+        } else { frameCamera = nil }
         self.video = LiveVideo(base: go2rtc, stream: stream, http: http, session: session)
         self.go2rtc = go2rtc
         self.stream = stream
@@ -68,12 +74,15 @@ public actor Camera {
         Self.prune(directory)
     }
 
-    /// Retain the existing segment producer. Never decode JPEGs to keep it alive.
-    public func keepVideoWarm() async { await video.prewarm() }
+    public func keepVideoWarm() async {
+        if let frameCamera { await frameCamera.warm() }
+        else { await video.prewarm() }
+    }
 
     /// A current JPEG frame (about 2 s when the stream is cold), or an error after 6 s in all:
     /// an alert waits for it.
     public func frame() async throws -> Data {
+        if let frameCamera { return try await frameCamera.frame() }
         // One cold start and JPEG conversion even when a dashboard, a phone
         // and an event snapshot all arrive at the same time.
         guard let epoch = session.id else { throw LiveVideo.Failure.unavailable }

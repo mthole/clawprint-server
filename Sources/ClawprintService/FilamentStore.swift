@@ -298,7 +298,7 @@ public actor FilamentStore {
         let observation = standalone ? latest : try? JSONDecoder().decode(FilamentSource.self, from: Data(contentsOf:bridge.appendingPathComponent("source.json")))
         if standalone && (!controls || !book.ui.dryingReady) { return false }
         guard case let .startDrying(id,t,h,_) = command, let u = p.ams.first(where: { $0.id == id }),
-              u.drying == nil, let humidity = u.humidityPercent, humidity > book.ui.threshold,
+              u.supportsDrying == true, u.drying == nil, let humidity = u.humidityPercent, humidity > book.ui.threshold,
               book.ui.dryingReady, book.ui.autoDry, book.ui.units.contains(id), !book.ui.holds.contains(id),
               book.cycles[String(id)]?.pending != nil,
               let source = observation,

@@ -1,4 +1,4 @@
-"""Tiny synthetic H2C fixture. No real printer reports or network credentials."""
+"""Tiny synthetic H-series or A-series fixture. No real printer reports or network credentials."""
 import asyncio
 import json
 import os
@@ -26,7 +26,8 @@ def report():
         "spd_lvl": 2, "device": {"ctc": {"info":{"temp": 31}}, "extruder": {"state":0, "info": [{"id": 0, "temp": 210*65536 + 210, "snow": 0},
                                           {"id": 1, "temp": 32, "snow": 65535}]}},
         "ams": {"tray_exist_bits": "1000f", "tray_now": "0", "ams": [
-            {"id": 0, "humidity_raw": 17, "temp": 25, "tray": [
+            {"id": 0, "humidity_raw": 17, "temp": 25, "dry_time": 0,
+             "dry_setting": {"dry_temperature": 45, "dry_duration": 4}, "tray": [
                 spool(0, "PLA", "0F9085FF", 65), spool(1, "PLA", "F1A43AFF", 21),
                 spool(2, "PLA", "DE5362FF", 92), spool(3, "PLA", "786047FF", -1)]},
             {"id": 128, "humidity_raw": 12, "temp": 29, "tray": [
@@ -35,6 +36,16 @@ def report():
         message["print"]["ams"]["ams"][0]["tray"][0]["tray_color"] = "4050D0FF"
         message["print"]["ams"]["ams"][0]["humidity_raw"] = 39
         message["print"]["ams"]["ams"][1]["tray"][0]["tray_color"] = "2211A0FF"
+    if os.getenv("SIMULATE_FRAMES") == "1":
+        # No packed extruders, chamber, light, door, heater or actual RH.
+        job = message["print"]
+        for key in ("msg", "stat", "device"):
+            job.pop(key)
+        job.update(nozzle_temper=204.5, nozzle_target_temper=205)
+        ams = job["ams"]
+        ams["tray_exist_bits"] = "f"
+        unit = ams["ams"][0]
+        ams["ams"] = [{"id": "0", "humidity": "3", "tray": unit["tray"]}]
     if os.getenv("SIMULATE_STORAGE") == "1":
         path = Path("/tmp/report-override.json")
         message["print"].update(json.loads(path.read_bytes()) if path.exists()
@@ -136,6 +147,57 @@ async def camera(reader, writer):
 
 
 
+async def jpeg_camera(reader, writer):
+    global active, peak, opened
+    active += 1
+    peak = max(active, peak)
+    opened += 1
+    report_connections()
+    try:
+        auth = await asyncio.wait_for(reader.readexactly(80), timeout=4)
+        if auth != struct.pack("<IIII32s32s", 64, 0x3000, 0, 0, b"bblp", Path("/printer/code").read_bytes().strip()):
+            return
+        Path("/tmp/authenticated").touch()
+        image = Path("/tmp/test.jpeg").read_bytes()
+        header = struct.pack("<IIII", len(image), 0, 1, 0)
+        while True:
+            writer.write(header[:5])
+            await writer.drain()
+            await asyncio.sleep(0.02)
+            writer.write(header[5:] + image)
+            await writer.drain()
+            await asyncio.sleep(0.5)
+    except (ConnectionError, TimeoutError, asyncio.IncompleteReadError):
+        pass
+    finally:
+        writer.close()
+        active -= 1
+        report_connections()
+
+
+def jpeg_tls():
+    # Only export public certificates to the test harness. The disposable
+    # private keys never leave this synthetic printer.
+    def make(name, path):
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        with tempfile.TemporaryDirectory() as temp:
+            key = temp + "/mock.key"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                            "-nodes", "-days", "1", "-subj", "/CN=" + name, "-keyout", key, "-out", path],
+                           check=True, stderr=subprocess.DEVNULL)
+            tls.load_cert_chain(path, key)
+        return tls
+
+    right = make(SERIAL, "/tmp/right.pem")
+    wrong = make("OTHERPRINTER", "/tmp/wrong.pem")
+
+    def choose(sock, name, original):
+        if Path("/tmp/mismatch").exists():
+            sock.context = wrong
+    right.sni_callback = choose
+    return right
+
+
 async def main():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     with tempfile.TemporaryDirectory() as temp:
@@ -147,6 +209,8 @@ async def main():
     broker = await asyncio.start_server(mqtt, "0.0.0.0", 8883, ssl=context)
     video = await asyncio.start_server(camera, "0.0.0.0", 322, ssl=context)
     services = [broker, video]
+    if os.getenv("SIMULATE_FRAMES") == "1":
+        services.append(await asyncio.start_server(jpeg_camera, "0.0.0.0", 6000, ssl=jpeg_tls()))
     if os.getenv("SIMULATE_STORAGE") == "1":
         import ftps_fixture
         services.append(await ftps_fixture.start(context))

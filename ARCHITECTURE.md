@@ -2,16 +2,17 @@
 
 ```text
 iPhone ────────────┐
-Web dashboard ─────┼─ HTTPS :8443 ─ Clawprint ── MQTT/TLS :8883 ── H2C
+Web dashboard ─────┼─ HTTPS :8443 ─ Clawprint ── MQTT/TLS :8883 ── Bambu Lab printer
 Home Assistant ────┘                │    └────── FTPS :990 (opt-in)
-(status and video)                  └─ loopback ─ go2rtc ─ RTSPS :322
+(status and camera)                 │    └────── JPEG/TLS :6000 (A1, P1)
+                                    └─ loopback ─ go2rtc ─ RTSPS :322 (video)
 ```
 
 On Linux amd64 and arm64, the Swift service publishes the single HTTPS port. The camera container shares the service’s network namespace and listens on loopback. The go2rtc API and RTSP re-serving stay private.
 
 ## Printers in one installation
 
-The development server runs up to four H2Cs in one process, with one listening port, TLS identity, pairing store and private go2rtc container. Each printer has its own MQTT session, state, event history, camera buffer, usage worker, inventory and drying policy. The server has no selected printer. The browser chooses in the tab, the phone chooses in its own navigation and Home Assistant polls each authorized device.
+The development server runs up to four Bambu Lab printers in one process, with one listening port, TLS identity, pairing store and private go2rtc container. Each printer has its own MQTT session, state, event history, camera buffer, usage worker, inventory and drying policy. The server has no selected printer. The browser chooses in the tab, the phone chooses in its own navigation and Home Assistant polls each authorized device.
 
 ```text
 iPhone  ──────────────┐                  ┌─ printer A ─ MQTT, 3MF, ledger, alerts
@@ -27,9 +28,11 @@ Home Assistant ───────┘                  └─ printer B ─ MQ
 
 ## Shared video
 
-All viewers of the same printer use its own named go2rtc source. It opens one RTSPS connection shared by all downstream viewers. One reader drains the H.264 transport stream into a bounded memory buffer, splits at keyframes and uses presentation timestamps for duration. The phone and web dashboard receive relative HLS playlists with the same immutable media segments. One slow browser or a retry can’t drain another viewer’s data. Each request is authorized independently. Home Assistant can consume the same bytes as a continuous MPEG-TS response over HTTPS. Still requests share a short-lived frame cache.
+Each printer has one camera reader. The server chooses the transport independently of status and pairing. Recognized A1 and P1 serial prefixes use a TLS connection to port 6000. The reader verifies the printer certificate and serial, then requests JPEGs. It rejects frames over 8 MiB, holds only a recent image in memory for viewers and closes after ten seconds of inactivity. A new MQTT session invalidates the previous image. The server advertises `cameraJPEG` to the app and `framesOnly` to the web and Home Assistant clients. These printers expose snapshots without HLS or MPEG-TS streams.
 
-By default the reader winds down after eight seconds without viewers. The `printing` mode holds it open while fresh telemetry indicates an active or paused job. The `always` mode continuously requests video and backs off after failures. A viewer can retry immediately. Each printer’s in-memory ring is limited to 14 segments and 24 MiB. The sidecar releases the printer camera when its consumers are gone. A preloaded Home Assistant camera, a thumbnail refresh or a still for an event can also open the camera. Other software pointed directly at the H2C still makes its own connections.
+All other printers use a named go2rtc source for video. It opens one RTSPS connection shared by all downstream viewers. One reader drains the H.264 transport stream into a bounded memory buffer, splits at keyframes and uses presentation timestamps for duration. The phone and web dashboard receive relative HLS playlists with the same immutable media segments. One slow browser or a retry can’t drain another viewer’s data. Each request is authorized independently. Home Assistant can consume the same bytes as a continuous MPEG-TS response over HTTPS. Still requests share a short-lived frame cache.
+
+By default the video reader winds down after eight seconds without viewers. The `printing` mode holds it open while fresh telemetry indicates an active or paused job. The `always` mode continuously requests video and backs off after failures. A viewer can retry immediately. Each printer’s in-memory ring is limited to 14 segments and 24 MiB. The sidecar releases the printer camera when its consumers are gone. A preloaded Home Assistant camera, a thumbnail refresh or a still for an event can also open the camera. Other software pointed directly at the printer still makes its own connections.
 
 ## Interfaces
 
@@ -46,7 +49,7 @@ By default the reader winds down after eight seconds without viewers. The `print
 
 ## What the printer supplies
 
-The server requests a full report on connect, merges status updates and reconnects with backoff. Printer-reported spool balances take precedence. Opening a previously closed door after a matching completed job clears the finished presentation while retaining event history.
+The server requests a full report on connect, merges status updates and reconnects with backoff. Packed extruder readings take precedence over flat single-nozzle fields. Unmarked reports with state, progress, bed and nozzle readings replace the previous baseline. Smaller messages merge into it. A global active tray must match a present bay. An ordinal AMS humidity level stays separate from relative humidity. Printer-reported spool balances take precedence. On printers that report the door, opening a previously closed door after a matching completed job clears the finished presentation while retaining event history.
 
 Manual estimates are local inventory. The optional usage worker uses implicit FTPS, downloads a bounded matching 3MF into memory, and reads the selected plate’s slice metadata and, when supported, its extrusion moves. It does not extract an archive to disk or upload to the printer. Unsupported tasks, old cache files, missing FTPS commands, skipped objects in slice metadata, ambiguous matches, inconsistent weights, incomplete mappings and changed rolls can prevent settlement. A slicer estimate cannot measure purges, splices, failures or physical swaps perfectly. Review uncertain jobs. Further testing on physical H2C firmware is needed.
 

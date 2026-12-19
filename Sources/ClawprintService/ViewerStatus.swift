@@ -10,6 +10,7 @@ struct ViewerStatus: Encodable {
     let online: Bool
     let lastReport: Int?
     let camera: Bool
+    let framesOnly: Bool
     let supply: SupplyCheck?
     let printer: Print?
     let access: String
@@ -65,6 +66,8 @@ struct ViewerStatus: Encodable {
         let single: Bool
         let number: Int?
         let humidity: Int?
+        let humidityLevel: Int?
+        let canDry: Bool
         let temperature: Double?
         let drying: AMSUnit.Drying?
         let trays: [Spool]
@@ -87,6 +90,7 @@ struct ViewerStatus: Encodable {
         access = role.rawValue
         name = api.name
         camera = api.camera != nil
+        framesOnly = api.camera?.framesOnly == true
         let report = await api.monitor.report
         printerID = permit?.scope.id
         target = permit?.edit == true ? permit?.target(version: report.version) : nil
@@ -121,7 +125,8 @@ struct ViewerStatus: Encodable {
                     material: tray.type, detail: tray.isEmpty ? nil : label, color: tray.color,
                     percent: tray.remainPercent ?? roll?.percent, estimate: roll != nil, grams: roll?.grams, edit:options)
             }
-            return Unit(name: api.unitNames[String(unit.id)] ?? unit.displayName, single: unit.kind == .ht, number:edit ? unit.id : nil, humidity: unit.humidityPercent,
+            return Unit(name: api.unitNames[String(unit.id)] ?? unit.displayName, single: unit.kind == .ht, number:edit ? unit.id : nil,
+                        humidity: unit.humidityPercent, humidityLevel: unit.humidityIndex, canDry: unit.supportsDrying == true,
                         temperature: unit.temperature, drying: unit.drying, trays: bays)
         }
         let warning = p.printError.map { $0.text ?? "Printer error \($0.id)" }

@@ -179,7 +179,7 @@ struct PrinterRuntime: Sendable {
         }
         self.connection = connection
         let camera = enabled && credentialOK ? try config.go2rtc.map {
-            try Camera(go2rtc: $0, stream: scope?.stream ?? "printer", dataDirectory: directory, monitor: monitor)
+            try Camera(go2rtc: $0, stream: scope?.stream ?? "printer", dataDirectory: directory, monitor: monitor, printer: config)
         } : nil
         cameraMode = CameraMode(setting: legacy ? environment["CLAWPRINT_CAMERA_MODE"] : record?.cameraMode)
         let relay: NotificationRelay?
@@ -203,7 +203,7 @@ struct PrinterRuntime: Sendable {
         endpoint.relay = relay
         endpoint.direct = direct
         endpoint.pushesEnabled = coordinator != nil
-        endpoint.name = String((record?.name ?? environment["PRINTER_NAME"] ?? "H2C").prefix(40))
+        endpoint.name = String((record?.name ?? environment["PRINTER_NAME"] ?? "Bambu Lab").prefix(40))
         endpoint.commandsEnabled = controls && credentialOK
         endpoint.usageEnabled = usage
         self.api = endpoint

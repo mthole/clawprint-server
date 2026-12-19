@@ -54,7 +54,7 @@ function renderJob(p, last) {
   text('job', title);
   $('no-job').hidden = !idle;
   text('no-job', !p ? last ? 'Last report at '+time(new Date(last*1000),true)+'. Waiting for fresh data.' :
-    'The server is waiting for an H2C report.' : 'The next print will appear here automatically.');
+    'Waiting for a printer report.' : 'The next print will appear here automatically.');
   $('meter').hidden = $('stats').hidden = idle;
   if (!idle) {
     const pct = complete ? 100 : p.percent;
@@ -68,7 +68,10 @@ function renderJob(p, last) {
     text('layer', p.layer == null ? '—' : p.layer + (p.totalLayers ? ' / '+p.totalLayers : ''));
   }
   text('door',p?.doorOpen == null ? '' : p.doorOpen ? 'Door open' : 'Door closed');
-  const cells = [['Left nozzle',p?.left],['Right nozzle',p?.right],['Bed',p?.bed],['Chamber',p?.chamber]];
+  const dual = p?.left && p?.right;
+  const cells = [[dual?'Left nozzle':'Nozzle',p?.left],[dual?'Right nozzle':'Nozzle',p?.right],
+    ['Bed',p?.bed],['Chamber',p?.chamber]].filter(([,r])=>r!=null);
+  $('readings').closest('.temps').hidden=!cells.length && p?.doorOpen==null;
   $('readings').replaceChildren(...cells.map(([label,r]) => {
     const cell = node('div');
     const value = node('dd','',deg(r?.current));
@@ -134,12 +137,14 @@ function racks(units) {
     const heading = node('div','unit-head');
     const climate = node('span','climate');
     if (unit.humidity!=null) climate.append(icon('drop'),unit.humidity+'%');
+    else if (unit.humidityLevel!=null) climate.append(icon('drop'),unit.humidityLevel+'/5');
     if (unit.temperature!=null) {
       const heat = icon('temp');
       heat.classList.add('heat');
       climate.append(heat,deg(unit.temperature));
     }
-    climate.setAttribute('aria-label',[unit.humidity!=null?'Humidity '+unit.humidity+'%':'',
+    climate.setAttribute('aria-label',[unit.humidity!=null?'Humidity '+unit.humidity+'%':
+      unit.humidityLevel!=null?'Humidity level '+unit.humidityLevel+' of 5':'',
       unit.temperature!=null?deg(unit.temperature)+'C':''].join(' '));
     heading.append(node('h3','',unit.name),climate);
     const bays = node('div','bays');
@@ -165,7 +170,7 @@ function racks(units) {
 
 // All clients request the same local named stream. Do not retain a hidden player.
 let player, library, objectURL, standbyTimer, stillTimer, watchdog;
-let generation = 0, mode = 'off', paired = false, hasCamera = false;
+let generation = 0, mode = 'off', paired = false, hasCamera = false, framesOnly = false;
 function canPlay() { return paired && hasCamera && (!document.hidden || document.fullscreenElement); }
 function videoLabel(value, live=false) {
   text('live',value);
@@ -219,17 +224,19 @@ async function picture(epoch) {
     if (objectURL) URL.revokeObjectURL(objectURL);
     objectURL = frame;
     $('still').src = frame;
-    $('still').hidden = $('still-note').hidden = false;
+    $('still').hidden = false;
+    $('still-note').hidden = framesOnly;
     $('no-feed').hidden = true;
-    text('still-time','Snapshot · '+time(new Date(),true));
-    videoLabel('Snapshot');
+    const at = time(new Date(),true);
+    text('still-time','Last frame · '+at);
+    videoLabel(framesOnly ? 'Snapshot · '+at : 'Snapshot');
   } catch {
     if (epoch!==generation) return;
     videoLabel('Offline');
     if (!objectURL) message('Camera unavailable. Retrying automatically.',true);
-    else text('still-time',$('still-time').textContent.replace('Snapshot','Last frame'));
+    else $('still-note').hidden = false;
   }
-  if (epoch===generation && canPlay()) stillTimer = setTimeout(()=>picture(epoch),8000);
+  if (epoch===generation && canPlay()) stillTimer = setTimeout(()=>picture(epoch),framesOnly ? 1500 : 8000);
 }
 function fallback(epoch) {
   if (epoch!==generation || !canPlay()) return;
@@ -243,6 +250,15 @@ function fallback(epoch) {
 async function startPlayer() {
   stopPlayer();
   if (!canPlay()) return;
+  $('try-live').hidden = framesOnly;
+  text('retry', framesOnly ? 'Retry camera' : 'Retry video');
+  if (framesOnly) {
+    mode='still';
+    videoLabel('Connecting');
+    message('Waiting for camera…');
+    picture(generation);
+    return;
+  }
   mode='stream';
   const epoch = generation;
   videoLabel('Connecting');
@@ -367,7 +383,7 @@ function locked(reason='') {
   if (hadSession) {
     racks([]);
     renderJob(null,null);
-    text('name','H2C');
+    text('name','Printer');
     text('updated','');
     text('notice','');
     for (const id of ['percent','stage','left','finish','layer','detail-unit','detail-label','detail-balance','detail-roll']) text(id,'');
@@ -393,6 +409,10 @@ function refresh(data) {
   racks(data.printer?.units ?? []);
   supplyCheck(data.online ? data.supply : null);
   text('updated',data.lastReport?'Last report '+time(new Date(data.lastReport*1000),true):'Waiting for printer');
+  if (framesOnly !== Boolean(data.framesOnly)) {
+    stopPlayer();
+    framesOnly = Boolean(data.framesOnly);
+  }
   hasCamera = data.camera && data.online;
   if (!hasCamera) {
     if (mode!=='off') stopPlayer();
@@ -591,7 +611,7 @@ function renderDirectory(data, missing=false) {
   available.href=list.length===1?'/?printer='+list[0].id:'/?all';
   text('missing-title',missing?'Printer unavailable':'No printers yet');
   text('missing-info',missing?'This printer may have been disabled or your access changed.':
-    'This browser is paired. Add an H2C or ask the server owner to share one.');
+    'This browser is paired. Add a printer or ask the server owner to share one.');
   text('name',unavailable?'Printers':'All printers');
   text('online',list.filter(p=>p.online).length+' of '+list.length+' online');
   $('online').hidden=unavailable;
@@ -626,7 +646,6 @@ function presentDetail(data, printer, count) {
   selectedSummary=printer;
   $('online').hidden=false;
   $('directory-link').hidden=count<2;
-  text('directory-label',printer?.label || '');
   refresh({...data,name:printer?.label || data.name});
 }
 async function poll() {

@@ -1,9 +1,9 @@
-# Clawprint for Bambu Lab H2C
+# Clawprint for Bambu Lab printers
 
-**Keep your H2C in LAN Only mode and follow your prints from a native iPhone app.** Your printer talks to a small Linux server at home. The camera, job names and printer credentials stay on your network.
+**Keep your Bambu Lab printer in LAN Only mode and follow your prints from a native iPhone app.** Your printer talks to a small Linux server at home. The camera, job names and printer credentials stay on your network.
 
 - **Follow a print from your Lock Screen.** A Live Activity shows progress and the estimated finish. Opt into push notifications to hear about pauses, failures and finished prints, even when you’re away.
-- **Share the camera.** Watch from the app, a browser and Home Assistant at the same time. Clawprint opens one video connection to the H2C for all of them.
+- **Share the camera.** Watch from the app, a browser and Home Assistant at the same time. Everyone shares one camera connection per printer.
 - **Plan the next print.** See which spools are loaded, track the balance on untagged rolls and check AMS humidity. Get an early warning if a print is likely to run out. You can opt into usage estimates and automatic drying separately.
 
 **[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Filament check](#will-this-print-run-out) · [Upgrade](#upgrade) · [Help](#troubleshooting)
@@ -11,11 +11,11 @@
 > [!NOTE]
 > **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. Use TestFlight build 6 or later for per-phone alert choices and personality packs. You can use the browser right away.
 
-**Trying more than one H2C?** The 0.6.0 download below supports one printer. The [development build](#test-the-multi-printer-preview) can show up to four from one Linux server. Each print has its own camera, spool balances, drying policy and alert choices.
+**Which version should I install?** The [published Linux kit](#install-on-linux) targets one H2C. For a different Bambu Lab model or up to four printers on one host, [use the 0.7 preview](#test-the-multi-printer-preview). Each printer has separate camera, inventory and notification settings.
 
 ## How it works
 
-![The H2C sends printer and AMS reports and one camera stream to Clawprint Server on Linux. The iPhone, web browser and Home Assistant connect locally. An optional relay sends progress and alerts through Apple to your phone.](docs/how-it-works.svg)
+![Each printer sends status reports and a shared camera feed to Clawprint Server on Linux. The iPhone, web browser and Home Assistant connect locally. An optional relay sends progress and alerts through Apple to your phone.](docs/how-it-works.svg)
 
 The server runs in Docker and listens for printer updates while your phone sleeps. On home Wi-Fi you can open the camera, check history or use the controls you’ve enabled in the app. Pair a read-only browser for a shared display, or give your own browser access to spool edits and printer controls. The optional Home Assistant integration adds camera, spool balances, humidity, drying status and print events alongside your existing sensors and automations.
 
@@ -24,13 +24,13 @@ For [optional notifications](SECURITY.md#optional-notifications), the server sen
 ## Before you start
 
 - **Choose a Linux server that stays awake** (x86-64 or ARM64). Keep it, the printer and your viewing devices on the same trusted network for setup. Downloads and optional alerts need internet access.
-- **Find the H2C’s IPv4 address, serial number and LAN access code** on the printer display. You’ll also need the Linux server’s LAN address. Reserve both addresses in your router if you can. Keep the code private.
+- **Find the printer’s IPv4 address, serial number and LAN access code** on the printer display. You’ll also need the Linux server’s LAN address. Reserve both addresses in your router if you can. Keep the code private.
 
 ### Do I need Developer Mode?
 
 **Leave it off for monitoring.** On the H2C, enable **Settings → LAN Only → LAN Only Liveview** for video if available. [Check the connection](#3-check-the-connection) after setup to see what your firmware supports.
 
-- **Already in LAN Only?** That should be enough for print and AMS status, plus alerts. The camera uses the separate Liveview setting.
+- **Already in LAN Only?** That should be enough for print and AMS status, plus alerts. Some models have a separate Liveview setting.
 - **Using Bambu Handy?** Try monitoring with Handy still connected. Depending on firmware, [local reports and video can work in cloud mode](https://bambubar.app/printers/h2c). Switching to [LAN Only](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode) disconnects Handy.
 - **Want to pause prints or control drying?** Plan on LAN Only plus [Developer Mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode). It gives local software broader control of the printer. Read [Bambu’s security guidance](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) and [enable controls separately in Clawprint](QUICKSTART.md#options-after-the-test).
 
@@ -59,10 +59,10 @@ In the same terminal, run this command. On the first run, the installer download
 
 | Prompt | What to enter |
 | --- | --- |
-| Printer IPv4 address | The **H2C’s address** on your home network. |
+| Printer IPv4 address | The **printer’s address** on your home network. |
 | Docker host IPv4 address | The **Linux server’s address** on that network. Press Return if the suggestion matches. These two addresses must be different. |
-| Printer serial number | The serial number of the H2C itself. |
-| Printer display name | A name you’ll recognize on your phone, or press Return for H2C. |
+| Printer serial number | The serial number on the printer itself. |
+| Printer display name | A name you’ll recognize on your phone, such as Workshop. |
 | LAN access code | The printer’s local access code. Nothing appears as you type. Press Return when done. |
 
 Setup verifies the download and starts the server and camera relay. **Printer controls, automatic drying and usage deductions are off by default.** You can test everything below without starting a print.
@@ -213,7 +213,7 @@ Check the two IPs, printer serial, LAN access code and printer settings. Run `./
 <details>
 <summary>Reports work but the camera doesn’t</summary>
 
-Run `./clawprint doctor` to check reports alone. If those pass, check **LAN Only Liveview** on the H2C, close other camera viewers and retry `./clawprint doctor --camera`. You can pair and use status and alerts while you troubleshoot video.
+Run `./clawprint doctor` to check reports alone. If those pass, check **LAN Only Liveview** where available and the [camera port for your printer](#which-bambu-printers-work), close other camera viewers and retry `./clawprint doctor --camera`. You can pair and use status and alerts while you troubleshoot video.
 
 </details>
 
@@ -243,9 +243,22 @@ Pairings and inventory live in Docker volumes. **Deleting the volumes erases tha
 
 The 0.6.0 installer supports one H2C per installation. The portable package has been tested with simulated H2C reports and video on Linux amd64 and arm64. Firmware and network setups vary. If you report a problem, include the failed step, host type, firmware and AMS count. Omit serial numbers, access codes, QR codes, camera images and full logs.
 
+## Which Bambu printers work?
+
+The 0.7 preview accepts any Bambu Lab printer that publishes compatible local status reports. Start with `./clawprint doctor`. A working camera, a second nozzle and an AMS are all optional. You can mix models on one server.
+
+| Printer family | What to try first | Camera connection from the server |
+| --- | --- | --- |
+| H2C | Our hardware-tested baseline. Check both nozzles and any attached AMS units. | Live video on TCP 322 |
+| H2D, H2S, X1 series, P2S | Compare job and temperature readings with the printer display. | Live video on TCP 322 where enabled |
+| A1, A1 mini, P1P, P1S | Check the single nozzle and bed. | Refreshing snapshots on TCP 6000 |
+| Other or newer models | Check reports first. Clawprint accepts a new serial prefix without a software update. | Tries TCP 322. Status works independently. |
+
+The table describes the [camera protocols](https://github.com/Doridian/OpenBambuAPI/blob/main/video.md) the preview tries. We tested single-nozzle and H-series reports together with simulated printers. Other physical models and firmware versions still need confirmation. Reported sensors determine which readings appear. A humidity level such as **3/5** is separate from a measured percentage. Automatic drying requires a supported dryer, measured humidity and explicit opt-in. Print controls, file access and usage estimates depend on [what the printer exposes](QUICKSTART.md#options-after-the-test).
+
 ## Test the multi-printer preview
 
-Use a separate **Linux test host** with Docker and a spare H2C, or read [the migration notes](ARCHITECTURE.md#moving-from-060) before using existing data. The preview changes where Clawprint stores print history. Build it locally from this branch.
+Use a separate **Linux test host** with Docker and a compatible printer, or read [the migration notes](ARCHITECTURE.md#moving-from-060) before using existing data. The preview changes where Clawprint stores print history. Build it locally from this branch.
 
 ```sh
 git clone --branch feature/multiple-printers https://github.com/mthole/clawprint-server.git
@@ -253,11 +266,11 @@ cd clawprint-server
 ./clawprint build
 ```
 
-On a fresh host, connect your first H2C with `./clawprint setup`. Enter the [printer and server details](#2-start-the-server) when prompted. Run `./clawprint doctor --camera` to verify the connection. Pair a browser with `./clawprint web` or an iPhone with `./clawprint pair`.
+On a fresh host, connect your first printer with `./clawprint setup`. Enter the [printer and server details](#2-start-the-server) when prompted. Run `./clawprint doctor` for reports, then `./clawprint doctor --camera` for an optional image check. Pair a browser with `./clawprint web` or an iPhone with `./clawprint pair`.
 
 **One printer? You’re done.** Clawprint opens the camera and job directly. **All printers** appears only when your device can see two or more machines.
 
-To [add or share a printer](QUICKSTART.md#add-a-second-printer), choose **Add printer** in the browser or the iPhone’s **…** menu. Run the command it shows on the server. You can connect another H2C or share one already on the server with this device.
+To [add or share a printer](QUICKSTART.md#add-a-second-printer), choose **Add printer** in the browser or the iPhone’s **…** menu. Run the command it shows on the server. You can connect another printer or share one already on the server with this device.
 
 The browser dashboard comes with the server. iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Additional printers on those clients need matching preview builds. Hosted notifications for additional printers also need an updated relay.
 
@@ -276,11 +289,12 @@ python3 Tests/Smoke/test_editors.py
 python3 Tests/Smoke/test_camera_modes.py
 python3 Tests/Smoke/test_accounting.py
 python3 Tests/Smoke/test_multiple.py
+python3 Tests/Smoke/test_models.py
 ```
 
 Run the Docker tests one at a time on a development machine with an available Docker subnet. They use loopback ports, a simulated printer and a local video pattern. They cover pairing, read-only access, editor confirmations and revocation, camera sharing, recovery and idle shutdown, FTPS accounting and a same-color replacement.
 
-The two-printer test uses identical names and jobs, different video sources, a forced reconnect and a restart. For the optional browser test, make `playwright-core` available to Node, set `CHROME_PATH` to Chromium and run `python3 Tests/Smoke/test_browser.py`. Both checks use isolated Compose projects, synthetic printer reports and disposable volumes.
+The two-printer test uses identical names and jobs, different video sources, a forced reconnect and a restart. For the optional browser test, make `playwright-core` available to Node, set `CHROME_PATH` to Chromium and run `python3 Tests/Smoke/test_browser.py`. Run `CLAWPRINT_MIXED=1 python3 Tests/Smoke/test_browser.py` for an A1-style camera and an H-series camera on the same dashboard. These checks use isolated Compose projects, synthetic printer reports and disposable volumes.
 
 With the 0.6.0 image available locally, run `python3 Tests/Smoke/test_upgrade.py --from-version 0.6.0` to check that the current release retains phone pairing and leaves notifications off until enabled.
 

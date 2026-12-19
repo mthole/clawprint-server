@@ -9,6 +9,7 @@ RUN swift build -j 3 -c release --static-swift-stdlib --disable-automatic-resolu
     mkdir -p /out && bin="$(swift build -c release --show-bin-path)" && \
     cp "$bin/clawprint-server" /out/ && strip --strip-unneeded /out/clawprint-server && \
     cp -R "$bin/BambuKit_BambuKit.resources" /out/ && \
+    cp -R "$bin/ClawprintServer_ClawprintService.resources" /out/ && \
     mkdir -p /out/licenses && \
     find .build/checkouts -mindepth 2 -maxdepth 2 -type f \
         \( -iname 'license*' -o -iname 'notice*' -o -iname 'copying*' \) \
@@ -25,6 +26,8 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl qrencode python3-minimal libpython3-stdlib \
     && rm -rf /var/lib/apt/lists/* && install -d -m 700 -o 1000 -g 1000 /data /printer && touch /data/.initialized /printer/.initialized
 COPY --from=build /out/ /app/
+# SwiftPM preserves the checkout's file mode. The service runs as UID 1000.
+RUN chmod 0444 /app/ClawprintServer_ClawprintService.resources/PrinterRoots.pem
 COPY --chmod=755 packaging/entrypoint /app/entrypoint
 COPY --chmod=644 packaging/*.py scripts/studio.py /app/
 COPY --chmod=644 LICENSE /app/

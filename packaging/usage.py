@@ -1,4 +1,4 @@
-"""Optional offline accounting for new local H2C jobs.
+"""Optional offline accounting for new local Bambu Lab print jobs.
 
 Read one unambiguous file over implicit FTPS. Never upload, delete or extract
 models. Refuse missing per-plate metadata, skipped objects, stale cache entries

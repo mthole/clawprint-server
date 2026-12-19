@@ -85,7 +85,7 @@ struct EditorAction: Decodable, Sendable {
                 "Stop drying",destructive:true))
         }
         if operation == .startDrying {
-            guard u.drying == nil, let temperature, let hours, u.kind.dryingTemperatures.contains(temperature),
+            guard u.supportsDrying == true, u.drying == nil, let temperature, let hours, u.kind.dryingTemperatures.contains(temperature),
                   (1...24).contains(hours), u.trays.contains(where: { $0.occupied == true }) else {
                 throw InventoryConflict("Check the loaded spools, temperature and drying time.")
             }

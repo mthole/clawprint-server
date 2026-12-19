@@ -44,7 +44,7 @@ struct PrinterScopeTests {
         }
         let aa = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00001"))
         let bb = PrinterRecord(serialDigest: PrinterRecord.digest("EXAMPLEH2C00002"),
-                               name: "H2C", host: "fixture-b", serial: "EXAMPLEH2C00002")
+                               name: "Bambu Lab", host: "fixture-b", serial: "EXAMPLEH2C00002")
         let file = root.appendingPathComponent("printers.json")
         let key = PrinterPrincipal(kind: "proxy", credential: original.apiToken, canEdit: true).key
         @Sendable func authorize(_ grant: PrinterRecord.Grant?, enabled: Bool = true) throws {
@@ -70,7 +70,7 @@ struct PrinterScopeTests {
                 #expect($0.status == .ok)
                 let list = try JSONDecoder().decode(Directory.self, from: Data($0.body.readableBytesView))
                 #expect(list.printers.map(\.id) == [aa.id])
-                #expect(list.printers.first?.label == "H2C")
+                #expect(list.printers.first?.label == "Bambu Lab")
             }
             for uri in [second + "/state", second + "/events", second + "/camera/frame.jpeg",
                         base + UUID().uuidString + "/state"] {

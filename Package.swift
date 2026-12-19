@@ -11,9 +11,10 @@ let package = Package(
         .executable(name: "clawprint-server", targets: ["clawprint-server"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mthole/BambuKit.git", exact: "0.4.0"),
+        .package(url: "https://github.com/mthole/BambuKit.git", revision: "f0ce303103e369731758954471ba1bd9736718d9"),
         .package(url: "https://github.com/swift-server-community/mqtt-nio.git", from: "2.12.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.6.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.29.0"),
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.24.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "3.10.0"),
@@ -25,12 +26,15 @@ let package = Package(
             dependencies: [
                 "BambuKit",
                 .product(name: "MQTTNIO", package: "mqtt-nio"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "Hummingbird", package: "hummingbird"),
-            ]
+            ],
+            resources: [.copy("PrinterRoots.pem")]
         ),
         .executableTarget(
             name: "clawprint-server",

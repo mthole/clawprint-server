@@ -10,7 +10,7 @@ struct FilamentTests {
         p.jobName = "Sample"
         let tray = #"{"id":0,"type":"PLA","color":"AABBCCFF","occupied":true}"#
         let others = (1...3).map { "{\"id\":\($0),\"occupied\":false}" }.joined(separator:",")
-        let unit = "{\"id\":0,\"humidityPercent\":23,\"trays\":[\(tray),\(others)]}"
+        let unit = "{\"id\":0,\"humidityPercent\":23,\"supportsDrying\":true,\"trays\":[\(tray),\(others)]}"
         p.ams = [try JSONDecoder().decode(AMSUnit.self, from: Data(unit.utf8))]
         let source = FilamentSource(at:100, start:90, job:"Sample", phase:"running", grams:["0:0":25],
             weightAt:95, trays:["0:0":.init(type:"PLA", color:"AABBCCFF", temperature:55, hours:8)],
@@ -94,7 +94,7 @@ struct FilamentTests {
     }
 
     @Test func noDryingOnMissingDataOrCompetingOwner() throws {
-        for reason in 0..<7 {
+        for reason in 0..<9 {
             var (p,s,b) = try fixture()
             if reason == 0 { s.dryingFree = false }
             if reason == 1 { p.ams[0].trays[0].occupied = nil }
@@ -102,6 +102,8 @@ struct FilamentTests {
             if reason == 3 { p.ams[0].humidityPercent = 20 }
             if reason == 4 { s.trays = [:] }
             if reason == 5 { b.ui.autoDry = false }
+            if reason == 7 { p.ams[0].supportsDrying = false }
+            if reason == 8 { p.ams[0].supportsDrying = nil }
             for t in stride(from:100, through:2000, by:10) {
                 if reason != 6 { s.at = t }
                 let commands = b.observe(p,s,t)

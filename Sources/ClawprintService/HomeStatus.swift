@@ -21,6 +21,8 @@ struct HomeStatus: Encodable {
         let id: Int
         let name: String
         let humidity: Int?
+        let humidityLevel: Int?
+        let canDry: Bool
         let temperature: Double?
         let drying: AMSUnit.Drying?
         let reason: String?
@@ -54,6 +56,7 @@ struct HomeStatus: Encodable {
     let online: Bool
     let lastReport: Int?
     let camera: Bool
+    let framesOnly: Bool
     let phase: String?
     let percent: Int?
     let pickedUp: Bool?
@@ -67,6 +70,7 @@ struct HomeStatus: Encodable {
         self.instance = instance
         name = api.name
         camera = api.camera != nil
+        framesOnly = api.camera?.framesOnly == true
         events = try await api.eventLog.recent().map(Event.init)
         let last = await api.monitor.lastReportAt
         lastReport = last.map { Int($0.timeIntervalSince1970) }
@@ -110,7 +114,8 @@ struct HomeStatus: Encodable {
                              percent:percent, grams:grams, capacity:capacity)
             }
             return Unit(id:unit.id, name:api.unitNames[String(unit.id)] ?? unit.displayName,
-                        humidity:unit.humidityPercent, temperature:unit.temperature,
+                        humidity:unit.humidityPercent, humidityLevel:unit.humidityIndex,
+                        canDry:unit.supportsDrying == true, temperature:unit.temperature,
                         drying:unit.drying, reason:fresh ? inventory?.reasons[String(unit.id)] : nil, spools:spools)
         }
     }
