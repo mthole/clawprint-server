@@ -9,7 +9,7 @@
 **[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Filament check](#will-this-print-run-out) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 > [!NOTE]
-> **The installer includes the web dashboard.** Start in your browser right away. The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation and iOS 27 or later. Use Clawprint 0.2 build 8 or later for multiple printers and Lock Screen warnings.
+> **The installer includes the web dashboard.** Start in your browser right away. The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation and iOS 27 or later. Use Clawprint 0.2 build 9 or later for multiple printers and Lock Screen warnings.
 
 **Already using Clawprint?** [Upgrade to 0.7.0](#upgrade) between prints. Keep the same pairing. A single printer opens directly. One Linux server can also monitor [up to four compatible printers](#add-another-printer).
 
@@ -104,9 +104,9 @@ Choose **Turn On** after pairing and allow notifications in iOS, or opt in later
 2. Turn on **Print notifications** and tap **Send Test Notification**. Look for **Clawprint test**. You can do this with the printer idle and controls off.
 3. Allow **Live Activities** in iPhone Settings. The next print will show progress on the Lock Screen.
 
-In build 8 or later, the Live Activity replaces the ETA with a warning when the printer needs help. For example, an empty AMS slot can show **Purging** while the printer is still moving, then **Refill** when it pauses. Tap the activity to open that printer. The ETA returns when the problem clears, even if the percentage hasn't changed.
+In build 9 or later, the Live Activity replaces the ETA with a warning when the printer needs help. For example, an empty AMS slot can show **Purging** while the printer is still moving, then **Refill** when it pauses. Tap the activity to open that printer. The ETA returns when the problem clears, even if the percentage hasn't changed.
 
-The optional push relay can show a fixed warning category when supported. Detailed messages, fault codes and slot names stay on the local connection. Open **… → Print history & alerts** for details. Three H2C mainboard codes without descriptions appear in **Mainboard diagnostics** during normal operation. A pause, failure, print error or specific warning message brings them back into the alert list.
+The optional push relay shows a short warning category on the Lock Screen. Detailed messages, fault codes and slot names stay on the local connection. Open **… → Print history & alerts** for details. Three H2C mainboard codes without descriptions appear in **Mainboard diagnostics** during normal operation. A pause, failure, print error or specific warning message brings them back into the alert list.
 
 In **Settings → Notifications**, open **Default alert types** or **Alert types** and choose which events should reach this iPhone. For example, leave **Paused for a refill** on and turn **Runout detected** off to hear about a filament change only when the printer needs you. Other phones, Live Activities and print history keep their own behavior.
 
@@ -223,7 +223,7 @@ Wait for the printer and any drying cycles to finish. Close open editors. In the
 
 ### 3. Check the phone
 
-1. In **TestFlight → Clawprint**, tap **Update**. Open Clawprint on home Wi-Fi. Confirm the camera, original printer, AMS and balances. For a printer without video, check `./clawprint doctor` separately.
+1. In **TestFlight → Clawprint**, tap **Update** for **0.2 (9)** or later. Open Clawprint on home Wi-Fi. Confirm the camera, original printer, AMS and balances. For a printer without video, check `./clawprint doctor` separately.
 2. If you use alerts, open **… → Settings → Notifications** and tap **Send Test Notification**. Check that Live Activities are enabled in iPhone Settings. The next print starts the Live Activity.
 3. Refresh any open dashboards. Existing Home Assistant connections keep the original printer. The [0.2 integration](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0) is optional for one printer.
 
@@ -318,7 +318,7 @@ The table describes the [camera protocols](https://github.com/Doridian/OpenBambu
 
 The server checks for a matching report before saving. The new printer starts in view-only mode and appears on the admin phone and its approved browsers. [See setup, sharing and revocation](QUICKSTART.md#add-a-second-printer) for other devices and roles.
 
-iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Use TestFlight build 8 or later and [Home Assistant integration 0.2](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0) to follow additional printers. Each extra printer needs a grant. Notification choices stay personal.
+Older iPhone betas and the 0.1 Home Assistant integration keep using the original printer. Use TestFlight build 9 or later and [Home Assistant integration 0.2](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0) to follow additional printers. Each extra printer needs a grant. Notification choices stay personal.
 
 <details>
 <summary>Run the development checks</summary>

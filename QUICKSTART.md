@@ -77,7 +77,7 @@ Clawprint Server 0.7 supports up to four compatible Bambu Lab printers, includin
 
 ### From the app or dashboard
 
-1. [Install the server](#install) and connect its first printer. On an existing installation, keep your current pairing. Use TestFlight build 8 or later for printer setup. The original printer is visible to every paired client within its role.
+1. [Install the server](#install) and connect its first printer. On an existing installation, keep your current pairing. Use TestFlight build 9 or later for printer setup. The original printer is visible to every paired client within its role.
 2. **Choose a setup admin once.** Open **… → Settings → Connection** on the paired iPhone. Match the **Device ID** with `./clawprint devices` on the server. Run `./clawprint printers admin PHONE_ID on`, replacing `PHONE_ID` with that ID. The phone can now add printers directly and approve browsers. On an advanced installation with a shared bearer, `proxy` designates everyone who uses that login.
 3. **On iPhone**, choose **… → Settings → Connection → Add printer**. **On the web**, open the gear and choose **Add printer**. On first use, open **Settings → Connection → Approve browser** on the admin phone and enter the eight digits from your own browser. Confirm on the phone. The code expires in five minutes. The approval lasts until browser sign-out, revocation or session expiry.
 4. Enter a display name, the printer’s private IPv4 address, its serial number and LAN access code. Look in the printer’s network settings and device information. Confirm the address before sending the code. Clawprint checks for a matching status report, then opens the printer for viewing. On failure, recheck the details and re-enter the code. A duplicate serial or IP address is rejected.
@@ -121,7 +121,7 @@ Reuse the command with a browser ID such as `web-eed31cd40abe`, an editor ID, or
 
 **Controls and accounting.** The top-level `./clawprint controls on` and `./clawprint usage on` switches affect the original printer and set the maximum access for the installation. For each additional machine, you must also opt in with `./clawprint printers controls 2a4c181e on` or `./clawprint printers usage 2a4c181e on`. Turning a top-level switch off blocks that feature everywhere. Turning it back on restores existing per-printer choices. Configure drying and deductions separately on the printer’s own screen. Settings and connection changes briefly restart monitoring for all printers.
 
-**On the phone and web.** The star in All printers marks your favorite, and the phone widget follows that choice. Each browser tab keeps its own printer. In TestFlight build 8 or later, choose which additional printers can send updates.
+**On the phone and web.** The star in All printers marks your favorite, and the phone widget follows that choice. Each browser tab keeps its own printer. In TestFlight build 9 or later, choose which additional printers can send updates.
 
 **Home Assistant.** Grant its existing reader access to each additional printer and use the [multi-printer integration](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0). It keeps the original entities and adds devices as they appear. For a camera-only reader, grant its ID (for example `camera-homeassistant`), run `./clawprint printers list --full` and use `/live/printers/UUID/stream.ts` and `/live/printers/UUID/frame.jpeg` on the same HTTPS origin. Replace `UUID` with the entire ID. Keep the existing Basic credentials in their dedicated fields.
 
@@ -154,7 +154,7 @@ On home Wi-Fi, open **… → Settings → Notifications** and choose **Default 
 
 **Check the first layer** is a reminder to inspect your plate. Clawprint waits until the printer has reported both the first and second layers and kept printing for 15 seconds. An inspection, a pause or interrupted reports can delay or skip the reminder. A very short print may finish without it.
 
-In TestFlight build 8 or later, **… → Settings → Notifications** groups the settings for this iPhone. **Printer updates** lets you choose which printers to follow and customize their alerts.
+In TestFlight build 9 or later, **… → Settings → Notifications** groups the settings for this iPhone. **Printer updates** lets you choose which printers to follow and customize their alerts.
 
 The hosted relay handles Apple delivery using outbound connections. The computer and phone need outbound HTTPS to `clawprint-push.crashprone.com` during setup, and the iPhone must be able to reach Apple. If setup stalls, check the host clock, DNS, firewall and iPhone permissions. Reopen the app on home Wi-Fi and retry. A sleeping computer can’t report events. The camera, history and controls still require a route to your server.
 
@@ -162,7 +162,7 @@ The relay receives event types, timing, progress, random event identifiers and n
 
 ### Choose a printer personality
 
-Each printer starts on **Quiet**. With Server 0.7 and TestFlight build 8 or later, everyone who can see the printer shares its portraits and messages on iPhone and the web. On the dashboard, open the printer, then the gear and **Personality** to preview them.
+Each printer starts on **Quiet**. With Server 0.7 and TestFlight build 9 or later, everyone who can see the printer shares its portraits and messages on iPhone and the web. On the dashboard, open the printer, then the gear and **Personality** to preview them.
 
 1. On a [setup admin’s iPhone](#add-a-second-printer), open the printer and choose **… → Settings → Personality**. From **All printers**, choose the printer by name under **Printer personalities** in Settings.
 2. Preview a built-in pack or one from **My packs**. You can create or import a pack privately first.
