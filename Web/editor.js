@@ -162,7 +162,7 @@ const editorUI = (() => {
     }
   }
   function showAlerts(force=false) {
-    const alerts=current?.alerts||[], active=alerts.filter(a=>!a.dismissed);
+    const alerts=current?.alerts||[], active=alerts.filter(a=>!a.dismissed && a.level!=='info');
     const high=alerts.find(a=>a.level==='error');
     const first=high||active[0];
     const fresh=!!current?.fresh;
@@ -181,16 +181,20 @@ const editorUI = (() => {
       text('attention-text',summary);
     }
     text('alerts-help',!fresh?'Waiting for a current report. Any messages below were last seen on the printer.':
-      !alerts.length?'The printer reports no active alerts.':canEdit?
+      !alerts.length?'The printer reports no active alerts.':alerts.every(a=>a.level==='info')?
+        'No active alerts. These diagnostic codes are available for reference.':canEdit?
         'Dismissal is shared across Clawprint. It won’t clear the condition on the printer or silence future alerts.':
         'These messages come from the printer. Pair as an editor to dismiss them in Clawprint.');
     const target=$('alerts-list');
     const focus=target.contains(document.activeElement)?document.activeElement.dataset.key:null;
     target.replaceChildren();
-    for (const dismissed of [false,true]) {
-      const group=alerts.filter(a=>a.dismissed===dismissed);
+    for (const section of ['active','diagnostic','dismissed']) {
+      const dismissed=section==='dismissed';
+      const group=alerts.filter(a=>(a.dismissed?'dismissed':a.level==='info'?'diagnostic':'active')===section);
       if(!group.length) continue;
-      target.append(node('h3','',dismissed?(fresh?'Dismissed · still reported':'Dismissed'):(fresh?'On the printer':'Last reported')));
+      const heading=section==='diagnostic'?'Diagnostics':dismissed?
+        (fresh?'Dismissed · still reported':'Dismissed'):(fresh?'On the printer':'Last reported');
+      target.append(node('h3','',heading));
       for(const item of group) {
         const row=node('article','diagnostic '+item.level);
         row.append(node('strong','',item.source),node('p','',item.message),

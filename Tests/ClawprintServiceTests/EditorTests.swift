@@ -94,7 +94,7 @@ struct EditorTests {
     @Test func unnamedReportsStayIdentifiableAndNeverBuryInstructions() throws {
         let known = HMSEntry(attr: 0x0500_0600, code: 0x0002_0004)
         let blank = HMSEntry(attr: 0x0500_0600, code: 0x0002_0005)
-        var p = PrinterSnapshot(report: ["gcode_state":"RUNNING"])
+        var p = PrinterSnapshot(report: ["gcode_state":"PAUSE"])
         var current = CurrentAlerts()
         p.hms = [blank, blank, known]
         current.observe(p, now: now, reset: false)
@@ -107,6 +107,31 @@ struct EditorTests {
         p.hms.removeAll()
         current.observe(p, now: now + 2, reset: false)
         #expect(current.list.isEmpty)
+    }
+
+    @Test func diagnosticsEscalateEvenIfDismissedBeforeAPause() throws {
+        var p = PrinterSnapshot(report: ["gcode_state":"RUNNING"])
+        let codes = ["0500_0600_0002_0006","0500_0600_0002_0005","0500_0200_0003_000A"]
+        p.hms = codes.compactMap { HMSEntry(id: $0) }
+        var current = CurrentAlerts()
+        current.observe(p, now: now, reset: false)
+        #expect(Set(current.list.map(\.code)) == Set(codes))
+        #expect(current.list.allSatisfy { $0.level == .info })
+        let first = try #require(current.list.first)
+        try current.set(.init(id: first.id, dismissed: true))
+        p.gcodeState = .pause
+        current.observe(p, now: now + 1, reset: false)
+        #expect(current.list.map(\.level) == [.error, .error, .warning])
+        #expect(current.list.allSatisfy { !$0.dismissed && $0.id != first.id })
+        p.hms.append(.init(attr:0x1234_1234,code:0x0001_9999))
+        p.hms.append(.init(attr:0x0700_7000,code:0x0002_0008))
+        current.observe(p, now: now + 2, reset: false)
+        #expect(current.list.first?.code == "1234_1234_0001_9999")
+        #expect(current.list[1].code == "0700_7000_0002_0008")
+        p.hms.removeLast(2)
+        p.gcodeState = .finish
+        current.observe(p, now: now + 3, reset: true)
+        #expect(current.list.allSatisfy { $0.level == .info })
     }
 
     @Test func dismissTracksOnlyOneOccurrenceAndPreservesFault() async throws {

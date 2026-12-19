@@ -214,7 +214,7 @@ const personality = (() => {
     const p=data?.printer;
     let index=-1;
     if (data?.camera && $('live').textContent==='Offline') index=2;
-    else if (data?.fresh && p && !p.issue && !data.alerts?.some(a=>!a.dismissed)) {
+    else if (data?.fresh && p && !p.issue && !data.alerts?.some(a=>!a.dismissed && a.level!=='info')) {
       if (p.state==='FINISH') index=3;
       if (p.state==='RUNNING' && p.layer===2 && p.firstLayerChecked===true) index=1;
     }

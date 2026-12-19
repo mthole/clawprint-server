@@ -44,7 +44,7 @@ struct PrinterSummary: Encodable, Sendable {
         job = home || idle ? nil : p?.jobName.map(PrintName.display)
         percent = idle ? nil : p?.percent
         minutes = p?.isPrinting == true ? p?.remainingMinutes : nil
-        let active = r.alerts.filter { !$0.dismissed }
+        let active = r.alerts.filter { !$0.dismissed && $0.level != .info }
         let alert = active.first(where: { $0.level == .error }) ?? active.first
         issue = home || !online ? nil : alert?.message
         camera = api.camera != nil

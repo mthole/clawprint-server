@@ -130,8 +130,7 @@ struct ViewerStatus: Encodable {
                         humidity: unit.humidityPercent, humidityLevel: unit.humidityIndex, canDry: unit.supportsDrying == true,
                         temperature: unit.temperature, drying: unit.drying, trays: bays)
         }
-        let warning = p.printError.map { $0.text ?? "Printer error \($0.id)" }
-            ?? p.hms.first(where: { $0.severity == .serious || $0.severity == .fatal }).map { $0.text ?? "Check \($0.module)" }
+        let warning = report.alerts.first(where: { $0.level == .error })?.message
         printer = Print(state: idle ? "IDLE" : p.gcodeState.raw, job: idle ? nil : p.jobName.map(PrintName.display),
             stage: p.isPrinting ? p.stage?.name : nil, issue: idle ? nil : warning,
             percent: idle ? nil : p.percent, firstLayerChecked: report.firstLayerChecked, layer: idle ? nil : p.layer, totalLayers: idle ? nil : p.totalLayers,

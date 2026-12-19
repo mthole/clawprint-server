@@ -236,6 +236,16 @@ async function run() {
     assert(await list.locator('#directory').isHidden());
     assert.equal(new URL(list.url()).searchParams.get('printer'),a);
     await checkSize(list,1280,'single');
+    await list.waitForFunction(()=>document.querySelector('#job').textContent==="Pilot's garden clip");
+    assert(await list.locator('#attention').isHidden());
+    assert(await list.locator('#count').isHidden());
+    await list.locator('#alerts').click();
+    await list.waitForSelector('#alerts-dialog[open]');
+    assert.equal(await list.locator('#alerts-list .diagnostic.info').count(),3);
+    for(const id of ['0500_0600_0002_0006','0500_0600_0002_0005','0500_0200_0003_000A'])
+      assert((await list.locator('#alerts-list').innerText()).includes(id));
+    await list.keyboard.press('Escape');
+    console.log('PASS • escaped title is plain text, three quiet diagnostics stay inspectable without a warning badge');
     await list.locator('#settings').click();
     await list.locator('#add-printer').click();
     assert.equal(await list.locator('#setup-command').textContent(),'./clawprint printers connect '+editorID);

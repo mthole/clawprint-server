@@ -10,7 +10,12 @@ import test_stack as t
 
 def check(devices, mixed=False):
     a, b, _, editor, viewer, _, _, principals, _ = devices
-    twin.update("fixture", "RUNNING", subtask_name="Garden hose clip", mc_percent=63)
+    twin.update("fixture", "RUNNING", subtask_name="Pilot&amp;apos;s garden clip", mc_percent=63,
+                hms=[dict(attr=0x05000600, code=0x00020006), dict(attr=0x05000600, code=0x00020005),
+                     dict(attr=0x05000200, code=0x0003000A)])
+    twin.until(lambda: twin.get(f"{twin.BROWSER}/{a}/status", editor),
+               lambda s: len(s.get("alerts", [])) == 3 and all(i["level"] == "info" for i in s["alerts"]),
+               "background diagnostics")
     if mixed:
         twin.update("fixture-b", "RUNNING", subtask_name="Window planter", mc_percent=24,
                     mapping=[0], lights_report=[], layer_num=37)
