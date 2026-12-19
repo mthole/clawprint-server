@@ -33,18 +33,28 @@ public actor DeviceStore {
         /// Live Activity broadcast channel per APNs environment.
         public var channels: [APNsEnvironment: String] = [:]
         public var planner = ActivityPlanner()
+        // Legacy files omit these fields.
+        var channelStarts: [APNsEnvironment: Date]?
+        var lastActivityPush: Date?
+        var channelEnds: [ChannelEnd]?
         // Older state files already contain the channel for the active print.
         var changingChannels: Bool?
 
         func channel(for printer: PrinterSnapshot, environment: APNsEnvironment) -> String? {
-            guard changingChannels != true, printer.isPrinting, let active = planner.active else { return nil }
-            if let current = printer.taskID, let expected = planner.activeTaskID {
-                guard current == expected else { return nil }
-            } else {
-                guard active.jobName == printer.jobName else { return nil }
-            }
+            guard changingChannels != true, printer.isPrinting,
+                  printer.taskID != nil || printer.jobName != nil, planner.matchesRun(printer) else { return nil }
             return channels[environment]
         }
+    }
+
+    /// Queue the exact end before sending it. A staged replacement also gets a
+    /// provisional dismissal in case the process dies while APNs is accepting it.
+    struct ChannelEnd: Codable, Sendable {
+        let environment: APNsEnvironment
+        var id: String
+        let timestamp: Date
+        let dismissAt: Date
+        var content: PrintActivityAttributes.ContentState?
     }
 
     private let url: URL
@@ -116,19 +126,103 @@ public actor DeviceStore {
 
     public func setChannel(_ id: String?, for environment: APNsEnvironment) throws {
         state.channels[environment] = id
+        state.channelStarts?[environment] = nil
         try save()
     }
 
-    func channelsReady(_ channels: [APNsEnvironment: String]) throws {
+    /// The service died during an initial start. No channel was advertised yet.
+    /// Never use this partially replaced set for either progress or a final result.
+    func isolateInterruptedStart(at now: Date) throws {
+        guard state.changingChannels == true else { return }
+        let previous = state
+        var ends = state.channelEnds ?? []
+        for (env, id) in state.channels {
+            guard !ends.contains(where: { $0.environment == env && $0.id == id }) else { continue }
+            ends.append(ChannelEnd(environment: env, id: id, timestamp: now - 3600, dismissAt: now, content: nil))
+        }
+        state.channelEnds = ends
+        state.channels = [:]
+        state.channelStarts = [:]
+        for i in state.devices.indices { state.devices[i].activityToken = nil }
+        do { try save() } catch { state = previous; throw error }
+    }
+
+    func channelsReady(_ channels: [APNsEnvironment: String], at now: Date = .now) throws {
         state.channels = channels
+        state.channelStarts = channels.mapValues { _ in now }
         state.changingChannels = nil
         try save()
     }
 
-    public func setPlanner(_ planner: ActivityPlanner, starting: Bool = false) throws {
-        if starting { state.changingChannels = true }
-        state.planner = planner
+    /// A pre-upgrade channel has no creation date. Start a conservative clock
+    /// once, without changing the channel the phones already know.
+    func dateExistingChannels(at now: Date) throws {
+        var starts = state.channelStarts ?? [:]
+        for env in state.channels.keys where starts[env] == nil { starts[env] = now }
+        state.channelStarts = starts
         try save()
+    }
+
+    func stageReplacement(_ id: String, for environment: APNsEnvironment,
+                          at now: Date, content: PrintActivityAttributes.ContentState) throws {
+        let previous = state
+        let timestamp = max(now, state.lastActivityPush ?? now) + 1
+        let cleanup = ChannelEnd(environment: environment, id: id, timestamp: timestamp,
+                                 dismissAt: now - 1, content: content)
+        state.channelEnds = (state.channelEnds ?? []) + [cleanup]
+        do { try save() } catch { state = previous; throw error }
+    }
+
+    /// Swap both the advertised channel and which card must be dismissed in one write.
+    func replaceChannel(_ old: String, with new: String, for environment: APNsEnvironment,
+                        at now: Date) throws -> Bool {
+        guard state.changingChannels != true, state.planner.active != nil,
+              state.channels[environment] == old, old != new,
+              let index = state.channelEnds?.firstIndex(where: {
+                  $0.environment == environment && $0.id == new
+              }) else { return false }
+        let previous = state
+        state.channelEnds?[index].id = old
+        state.channels[environment] = new
+        state.channelStarts?[environment] = now
+        state.lastActivityPush = max(now, state.lastActivityPush ?? now)
+        do { try save() } catch { state = previous; throw error }
+        return true
+    }
+
+    func resolve(_ entry: ChannelEnd, removeFromQueue: Bool) throws {
+        guard let index = state.channelEnds?.firstIndex(where: {
+            $0.id == entry.id && $0.environment == entry.environment
+        }) else { return }
+        if removeFromQueue { state.channelEnds?.remove(at: index) }
+        else { state.channelEnds?[index].content = nil }
+        try save()
+    }
+
+    /// APNs orders activity events by whole Unix seconds, including when a terminal
+    /// report arrives during a start. Save the end together with the ended planner.
+    @discardableResult
+    public func setPlanner(_ planner: ActivityPlanner, starting: Bool = false,
+                           sendingAt now: Date? = nil) throws -> Date? {
+        let previous = state
+        if starting { state.changingChannels = true }
+        else if planner.active == nil { state.changingChannels = nil }
+        state.planner = planner
+        if let now {
+            let last = previous.lastActivityPush ?? previous.planner.lastProgressAt ?? .distantPast
+            let stamp = max(now, last + 1)
+            state.lastActivityPush = stamp
+            if planner.active == nil, let end = planner.lastEnd {
+                var pending = state.channelEnds ?? []
+                for (env, id) in state.channels {
+                    pending.append(ChannelEnd(environment: env, id: id, timestamp: stamp,
+                                              dismissAt: end.dismissAt, content: end.content))
+                }
+                state.channelEnds = pending
+            }
+        }
+        do { try save() } catch { state = previous; throw error }
+        return state.lastActivityPush
     }
 
     private func save() throws {
