@@ -438,6 +438,37 @@ actor FakeSender: PushSender {
         #expect(Set(await sender.deleted) == Set([current, revoked]))
     }
 
+    @Test func lateTokenCanRetryARefillWithoutAnotherAlert() async throws {
+        let sender = FakeSender()
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.register(Device(token: "phone", environment: .sandbox, pushToStartToken: "start"))
+        var s = try snapshot(.running)
+        s.jobName = "Box"
+        s.taskID = "42"
+        await c.handle(event(.started), snapshot: s, now: t0)
+        s.gcodeState = .pause
+        s.stage = .init(id: 6)
+        await c.handle(event(.paused, code: "runout"), snapshot: s, now: t0 + 1)
+        let late = Device(token: "phone", environment: .sandbox, activityToken: "late")
+        try await store.register(late)
+        await sender.setUnreachable(true)
+        await c.registered(late, now: t0 + 2)
+        await sender.setUnreachable(false)
+        let before = await sender.sent
+        await c.progress(s, now: t0 + 11)
+        #expect(await sender.sent == before)
+        await c.progress(s, now: t0 + 12)
+        await c.progress(s, now: t0 + 33)
+        let extra = await sender.sent.dropFirst(before.count)
+        #expect(extra.map(\.target) == ["late"])
+        let frame = try #require(extra.first?.request)
+        let aps = try #require(frame.payload.dictionary["aps"] as? [String: Any])
+        #expect(frame.priority == 10 && aps["event"] as? String == "update")
+        #expect(aps["timestamp"] as? Int == Int(t0.timeIntervalSince1970) + 2)
+        #expect((aps["content-state"] as? [String: Any])?["attention"] as? String == "runout")
+    }
+
     @Test func coordinatorWithoutAChannelUsesActivityTokens() async throws {
         let sender = FakeSender()
         let (c, store, dir) = try coordinator(sender)

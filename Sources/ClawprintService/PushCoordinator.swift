@@ -340,7 +340,12 @@ public actor PushCoordinator {
     /// A phone sent tokens. One whose activity token arrived late (no channel) gets the
     /// activity's current state, or its end, straight away.
     public func registered(_ device: Device, now: Date = Date()) async {
-        guard !additional, let token = device.activityToken, direct == nil || direct?.key == "original" else { return }
+        guard !additional, let token = device.activityToken else { return }
+        // Queue behind any in-flight start, end or status change. Validate
+        // ownership after waiting, as the token may now belong to an old job.
+        await beginDelivery()
+        defer { finishDelivery() }
+        guard direct == nil || direct?.key == "original" else { return }
         let current = await store.state
         guard current.changingChannels != true, current.channels[device.environment] == nil,
               current.devices.contains(where: {
@@ -349,7 +354,7 @@ public actor PushCoordinator {
               }) else { return }
         if planner.active != nil, let content = planner.lastSent {
             let request = Pushes.activity(.update, content: content, at: now, priority: 10)
-            await deliver(request, to: token, environment: device.environment, dropDevice: false)
+            await updateToken(token, environment: device.environment, update: request, at: now)
         } else if let end = planner.lastEnd, end.dismissAt > now {
             do { try await store.queueLateEnd(device, ending: end) }
             catch { logger.error("Could not save the late Live Activity end."); return }
@@ -523,13 +528,17 @@ public actor PushCoordinator {
         }
         for device in devices where channels[device.environment] == nil {
             guard let token = device.activityToken else { continue }
-            let target = Destination.token(device.environment, token)
-            guard let request = update ?? due(target, at: now) else { continue }
-            if await deliver(request, to: token, environment: device.environment, dropDevice: false) {
-                pending[target] = nil
-            } else {
-                deferUpdate(request, for: target, at: now)
-            }
+            await updateToken(token, environment: device.environment, update: update, at: now)
+        }
+    }
+
+    private func updateToken(_ token: String, environment: APNsEnvironment, update: APNsRequest?, at now: Date) async {
+        let target = Destination.token(environment, token)
+        guard let request = update ?? due(target, at: now) else { return }
+        if await deliver(request, to: token, environment: environment, dropDevice: false) {
+            pending[target] = nil
+        } else {
+            deferUpdate(request, for: target, at: now)
         }
     }
 
