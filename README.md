@@ -104,6 +104,10 @@ Choose **Turn On** after pairing and allow notifications in iOS, or opt in later
 2. Turn it on and tap **Send Test Notification**. Look for **Clawprint test**. You can do this with the printer idle and controls off.
 3. Allow **Live Activities** in iPhone Settings. The next print will show progress on the Lock Screen.
 
+With the matching iPhone preview, the Live Activity replaces the ETA with a warning when the printer needs help. For example, an empty AMS slot can show **Purging** while the printer is still moving, then **Refill** when it pauses. Tap the activity to open that printer. The ETA returns when the problem clears, even if the percentage hasn't changed.
+
+The optional push relay can show a fixed warning category when supported. Detailed messages, fault codes and slot names stay on the local connection.
+
 In **Settings → Alert types** (TestFlight build 6 or later), choose which events should reach this iPhone. For example, leave **Paused for a refill** on and turn **Runout detected** off to hear about a filament change only when the printer needs you. Other phones, Live Activities and print history keep their own behavior.
 
 **Check the first layer** waits for 15 seconds of continued printing after the layer counter changes from 1 to 2. It asks you to look for lifting or gaps. A pause, inspection or gap in printer reports can delay or skip the reminder.

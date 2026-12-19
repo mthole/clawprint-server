@@ -10,6 +10,7 @@ enum RelayFailure: Error, Equatable { case unavailable, refused, limited, disabl
 struct RelayReceipt: Codable, Sendable {
   var channel: String?
   var scope: String?
+  var supportsAttention: Bool?
 }
 
 struct RelayEnvelope: Codable, Sendable {
@@ -29,6 +30,7 @@ struct RelayMessage: Codable, Sendable {
   var activity: String?
   var run: UUID?
   var phase: String?
+  var attention: PrintActivityAttributes.ContentState.Attention?
   var percent: Int?
   var layer: Int?
   var total: Int?
@@ -40,6 +42,8 @@ struct RelayMessage: Codable, Sendable {
     activity = action
     self.run = run
     phase = progress.phase.rawValue
+    // Closed set of categories only, never local warning text or codes.
+    attention = action == "end" ? nil : progress.attention
     percent = min(max(progress.percent, 0), 100)
     layer = progress.layer.flatMap { (0...1_000_000).contains($0) ? $0 : nil }
     total = progress.totalLayers.flatMap { (0...1_000_000).contains($0) ? $0 : nil }
@@ -72,9 +76,11 @@ struct HostedRelay: RelayTransport {
     request.body = .bytes(ByteBuffer(bytes: try JSONEncoder().encode(envelope)))
     let response = try await Self.client.execute(request, timeout: .seconds(18))
     let buffer = try await response.body.collect(upTo: 2048)
-    return try Self.receipt(
+    var result = try Self.receipt(
       code: Int(response.status.code), type: response.headers.first(name: "content-type"),
       data: Data(buffer.readableBytesView))
+    result.supportsAttention = response.headers.first(name: "x-clawprint-activity-attention") == "1"
+    return result
   }
 
   static func receipt(code: Int, type: String?, data: Data) throws -> RelayReceipt {
@@ -472,11 +478,21 @@ public actor NotificationRelay {
     return state.pending?.isEmpty != false
   }
 
+  // One fixed relay origin. Negotiate before adding a field older relays
+  // reject, including the first update after this server has restarted.
+  private var supportsAttention: Bool?
+
   private func send(_ input: RelayMessage, to device: String) async throws -> RelayReceipt {
     var message = input
     if binding != nil && message.scope == nil {
       guard let scope = state.subscriptions[device]?.scope else { throw RelayFailure.disabled }
       message.scope = scope
+    }
+    if message.attention != nil {
+      if supportsAttention == nil {
+        _ = try? await send(.init(kind: "verify", scope: message.scope), to: device)
+      }
+      if supportsAttention != true { message.attention = nil }
     }
     let data = try JSONEncoder().encode(message)
     let packet = RelayEnvelope(
@@ -492,7 +508,11 @@ public actor NotificationRelay {
           throw RelayFailure.disabled
         }
       }
-      do { return try await transport.post(packet) } catch RelayFailure.refused {
+      do {
+        let receipt = try await transport.post(packet)
+        supportsAttention = receipt.supportsAttention == true
+        return receipt
+      } catch RelayFailure.refused {
         if !["unfollow", "revoke", "retire"].contains(message.kind),
            state.subscriptions[device]?.scope == message.scope, state.subscriptions[device] != nil,
            state.subscriptions[device]?.revision == revision {
@@ -572,6 +592,13 @@ public actor NotificationRelay {
       await dispatch(alert, topic: AlertTopic(event))
       return
     }
+    // These event kinds are standalone notifications in protocol 1. Keep
+    // them that way and send a silent activity update even when muted.
+    if [.resumed, .offlineMidPrint, .filamentShortage].contains(event.kind) {
+      await dispatch(alert, topic: AlertTopic(event))
+      for change in list { await publish(change, with: .init(kind: "progress"), now: now) }
+      return
+    }
     for (i, change) in list.enumerated() {
       let last = i == list.count - 1
       await publish(change, with: last ? alert : .init(kind: "progress"), now: now,
@@ -605,7 +632,7 @@ public actor NotificationRelay {
       })
     if let run = state.run, !missing.isEmpty {
       var join = RelayMessage(kind: "progress")
-      join.attach("start", .init(snapshot, now: now), run: run)
+      join.attach("start", state.planner.current(snapshot, now: now), run: run)
       await dispatch(join, to: missing)
     }
     let changes = state.planner.progress(snapshot, now: now)

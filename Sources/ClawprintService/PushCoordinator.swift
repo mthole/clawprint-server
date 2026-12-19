@@ -224,9 +224,7 @@ public actor PushCoordinator {
             }
             guard !candidate.isEmpty, candidate != old else { continue }
             let paused = snapshot.gcodeState == .pause
-            var content = PrintActivityAttributes.ContentState(snapshot, now: now,
-                note: paused ? planner.lastSent?.note : nil)
-            if snapshot.percent == nil, let last = planner.lastSent { content.percent = last.percent }
+            let content = planner.current(snapshot, now: now)
             // Only ActivityKit starts. No new printer event, audible alert or accounting run.
             var request = Pushes.activity(.start, content: content, at: now, priority: 10, attributes: attributes,
                 alert: (paused ? "Print still paused" : "Print continuing", attributes.jobName), channelID: candidate,

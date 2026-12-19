@@ -91,7 +91,18 @@ public actor Monitor {
         (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(256))
     }
 
-    public var snapshot: PrinterSnapshot? { hasBaseline ? state.snapshot : nil }
+    private var shortage: (message: String, until: Date)?
+
+    public var snapshot: PrinterSnapshot? {
+        guard hasBaseline else { return nil }
+        var result = state.snapshot
+        if result.isPrinting {
+            var hints = engine.activityHints
+            hints.shortage = shortage?.message
+            result.activityHints = hints
+        }
+        return result
+    }
     public var lastReportAt: Date? { engine.lastMessageAt }
 
     /// The engine starts once a report has said what the printer is doing; a partial report
@@ -128,6 +139,13 @@ public actor Monitor {
             }) {
             version = UUID()
         }
+        // An estimate is useful during setup, not after a swap, a pause or
+        // a real runout. Never let it obscure the remainder of a long print.
+        if let estimate = shortage, newJob || now >= estimate.until || fresh.gcodeState == .pause
+            || fresh.reportedRunout || gap < 0 || gap >= 120
+            || previous.map({ ControlState($0).units.map(\.bays) }) != ControlState(fresh).units.map(\.bays) {
+            shortage = nil
+        }
         alerts.observe(fresh,now:now,reset:gap < 0 || gap >= 120 || newJob)
         return emit(engine.observe(fresh, at: now))
     }
@@ -142,6 +160,9 @@ public actor Monitor {
     public func reportShortage(_ event: PrinterEvent) {
         guard event.kind == .filamentShortage, let p = snapshot, p.isPrinting,
               event.taskID == p.taskID, event.jobName == p.jobName else { return }
+        if let detail = event.detail, p.gcodeState != .pause, !p.reportedRunout {
+            shortage = (detail, event.at + 300)
+        }
         _ = emit([event])
     }
 

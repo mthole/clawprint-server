@@ -27,6 +27,102 @@ extension PushTests {
         await PushCoordinator(sender: sender, store: store, planner: store.state.planner, logger: Logger(label: "restart"))
     }
 
+    @Test func attentionSurvivesRolloverAndRecoveryNeedsNoMovement() async throws {
+        let sender = FakeSender()
+        let (c, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await startJob(sender, store, c)
+        let purge = HMSEntry(attr: 0x1800_2000, code: 0x0003_0001)
+        var job = try longJob()
+        job.hms = [purge]
+        let when = t0 + rollover
+        await c.handle(event(.hmsWarning, detail: purge.text, code: purge.id), snapshot: job, now: when - 25)
+        let early = try #require(await sender.sent.last)
+        #expect(early.content["attention"] as? String == "purging")
+        #expect((early.content["note"] as? String)?.contains("AMS HT") == true)
+        #expect(early.content["endsAt"] == nil)
+        #expect(early.request.priority == 10)
+        let resumed = await restarted(sender, try DeviceStore(directory: dir))
+        await resumed.progress(job, now: when)
+        let starts = await sender.sent.filter { $0.event == "start" }
+        #expect(starts.count == 2)
+        #expect(starts.last?.content["attention"] as? String == "purging")
+        #expect(starts.last?.content["note"] as? String == early.content["note"] as? String)
+        job.gcodeState = .pause
+        job.printError = PrintError(code: 0x1800_8011)
+        await resumed.handle(event(.paused, detail: "Load a replacement spool.", code: "runout"),
+                             snapshot: job, now: when + 1)
+        let stopped = try #require(await sender.sent.last)
+        #expect(stopped.target == "chan-sandbox-2")
+        #expect(stopped.content["attention"] as? String == "runout")
+        let sent = await sender.sent.count
+        await resumed.progress(job, now: when + 2)
+        #expect(await sender.sent.count == sent)
+        // Some devices return directly to RUNNING without a .resumed event.
+        await resumed.progress(try longJob(), now: when + 3)
+        let clear = try #require(await sender.sent.last)
+        #expect(clear.request.priority == 10)
+        #expect(clear.content["phase"] as? String == "printing")
+        #expect(clear.content["note"] == nil && clear.content["attention"] == nil)
+        #expect(clear.content["endsAt"] != nil)
+        #expect(clear.content["percent"] as? Int == 85)
+    }
+
+    @Test func faultsReplaceOneAnotherBeforeProgressIsDue() throws {
+        var plan = ActivityPlanner()
+        var job = try longJob()
+        _ = plan.handle(event(.started), snapshot: job, now: t0)
+        job.printError = PrintError(code: 0x0300_800C)
+        guard case .update(let first, 10) = plan.progress(job, now: t0 + 1).first
+        else { Issue.record("Missing print_error without an event"); return }
+        #expect(first.attention == .error && first.note?.contains("motion steps") == true)
+        job.printError = .init(code: 0xDEAD_0001)
+        guard case .update(let changed, 10) = plan.progress(job, now: t0 + 2).first
+        else { Issue.record("Missing change of reason at the same phase"); return }
+        #expect(changed.note?.contains("DEAD_0001") == true)
+        job.printError = nil
+        job.hms = [.init(attr: 0x0700_7000, code: 0x0002_0008)]
+        #expect(plan.progress(job, now: t0 + 3).count == 1)
+        #expect(plan.lastSent?.note?.contains("mapping table") == true)
+        #expect(plan.handle(event(.hmsWarning, detail: "Late alert"), snapshot: job, now: t0 + 4).isEmpty)
+        let old = PrinterEvent(kind: .offlineMidPrint, at: t0 + 4, taskID: "old")
+        #expect(plan.handle(old, snapshot: job, now: t0 + 4).isEmpty)
+        let lost = plan.handle(event(.offlineMidPrint), snapshot: job, now: t0 + 130)
+        guard case .update(let silent, 10) = lost.first else { Issue.record("Missing offline"); return }
+        #expect(silent.attention == .offline && silent.endsAt == nil)
+        let saved = try JSONEncoder().encode(plan)
+        var new = try JSONDecoder().decode(ActivityPlanner.self, from: saved)
+        #expect(new.lastSent == silent)
+        #expect(new.progress(job, now: t0 + 131).count == 1)
+        #expect(new.lastSent?.attention == .error)
+        job.hms = []
+        #expect(new.progress(job, now: t0 + 132).count == 1)
+        #expect(new.lastSent?.attention == nil && new.lastSent?.note == nil)
+    }
+
+    @Test func onlyTheCurrentJobCanKeepAShortageEstimate() async throws {
+        let m = Monitor()
+        let data = Data(#"{"print":{"command":"push_status","gcode_state":"RUNNING","task_id":"42","mc_percent":1,"layer_num":1}}"#.utf8)
+        _ = await m.receive(data, at: t0)
+        let job = try #require(await m.snapshot)
+        let alert = PrinterEvent(kind: .filamentShortage, at: t0, jobName: job.jobName,
+                                 detail: "AMS HT needs 370 g, about 151 g left.", taskID: job.taskID)
+        await m.reportShortage(alert)
+        let frame = PrintActivityAttributes.ContentState(try #require(await m.snapshot), now: t0)
+        #expect(frame.attention == .lowFilament && frame.note == alert.detail)
+        for second in stride(from: 10, through: 300, by: 10) {
+            _ = await m.receive(data, at: t0 + Double(second))
+        }
+        let current = PrintActivityAttributes.ContentState(try #require(await m.snapshot), now: t0 + 300)
+        #expect(current.attention == nil && current.note == nil)
+        var newer = alert
+        newer.at = t0 + 301
+        await m.reportShortage(newer)
+        let nextTask = Data(#"{"print":{"command":"push_status","gcode_state":"RUNNING","task_id":"43"}}"#.utf8)
+        _ = await m.receive(nextTask, at: t0 + 302)
+        #expect(await m.snapshot?.activityHints?.shortage == nil)
+    }
+
     @Test func longPrintContinuesAcrossRestartsAndTwoEightHourWindows() async throws {
         let sender = FakeSender()
         let (first, initial, dir) = try coordinator(sender)

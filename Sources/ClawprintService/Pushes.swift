@@ -183,6 +183,12 @@ public struct ActivityPlanner: Codable, Sendable {
     public init() {}
 
     public mutating func handle(_ event: PrinterEvent, snapshot s: PrinterSnapshot, now: Date) -> [Push] {
+        // A delayed camera/alert delivery from a different job must never
+        // annotate the new job's activity.
+        if event.kind != .started, let activeTaskID,
+           [event.taskID, s.taskID].compactMap({ $0 }).contains(where: { $0 != activeTaskID }) {
+            return []
+        }
         switch event.kind {
         case .started:
             let name = event.jobName ?? s.jobName
@@ -200,15 +206,21 @@ public struct ActivityPlanner: Codable, Sendable {
             return pushes + [.start(attributes, content, alert: event.title)]
         case .finished, .failed, .canceled:
             guard active != nil else { return [] }
-            var content = PrintActivityAttributes.ContentState(s, now: now, note: event.kind == .finished ? nil : event.detail)
+            var content = PrintActivityAttributes.ContentState(s, now: now, previous: lastSent, event: event)
             content.phase = event.kind == .finished ? .finished : event.kind == .failed ? .failed : .canceled
+            content.endsAt = nil
+            content.attention = nil
+            if event.kind != .failed { content.note = nil }
             if event.kind == .finished { content.percent = 100 }
             return end(content, now: now)
-        case .paused, .printingWithoutFilament, .hmsWarning:
-            guard active != nil else { return [] }
-            let note = event.kind == .paused ? event.detail : event.title
-            return send(PrintActivityAttributes.ContentState(s, now: now, note: note), priority: 10, now: now)
-        case .firstLayerDone, .offlineMidPrint, .filamentShortage, .resumed:
+        case .paused, .printingWithoutFilament, .hmsWarning, .offlineMidPrint, .filamentShortage, .resumed:
+            guard active != nil, s.isPrinting else { return [] }
+            let content = PrintActivityAttributes.ContentState(s, now: now, previous: lastSent, event: event)
+            // The periodic check may already have sent this transition. Ordinary
+            // alert delivery is independent and keeps its normal per-phone rules.
+            guard statusChanged(content) else { return [] }
+            return send(content, priority: 10, now: now)
+        case .firstLayerDone:
             return []
         }
     }
@@ -228,14 +240,22 @@ public struct ActivityPlanner: Codable, Sendable {
         }
     }
 
+    private func statusChanged(_ content: PrintActivityAttributes.ContentState) -> Bool {
+        content.phase != lastSent?.phase || content.attention != lastSent?.attention || content.note != lastSent?.note
+    }
+
+    /// Used for replacement channels, late joins and ordinary progress alike.
+    func current(_ snapshot: PrinterSnapshot, now: Date) -> PrintActivityAttributes.ContentState {
+        .init(snapshot, now: now, previous: matchesRun(snapshot) ? lastSent : nil)
+    }
+
     /// Call with each new snapshot (or every few seconds).
     public mutating func progress(_ s: PrinterSnapshot, now: Date) -> [Push] {
         guard s.isPrinting, matchesRun(s) else { return [] }
         learnIdentity(s)
-        var content = PrintActivityAttributes.ContentState(s, now: now, note: s.gcodeState == .pause ? lastSent?.note : nil)
+        let content = current(s, now: now)
         guard let last = lastSent else { return send(content, priority: 5, now: now) }
-        if s.percent == nil { content.percent = last.percent }
-        if content.phase != last.phase { return send(content, priority: 10, now: now) } // e.g. resumed
+        if statusChanged(content) { return send(content, priority: 10, now: now) }
         let since = now.timeIntervalSince(lastProgressAt ?? .distantPast)
         let etaMoved = switch (content.endsAt, last.endsAt) {
         case let (a?, b?): abs(a.timeIntervalSince(b)) > 120
@@ -260,6 +280,7 @@ public struct ActivityPlanner: Codable, Sendable {
         }
         var content = last
         content.endsAt = nil
+        content.attention = nil
         if otherPrint {
             // How it ended isn't known; don't claim it's still printing.
             content.phase = .canceled
@@ -267,7 +288,7 @@ public struct ActivityPlanner: Codable, Sendable {
         } else {
             content.phase = s.gcodeState == .finish ? .finished
                 : (s.gcodeState == .failed && s.printError?.isCancel != true) ? .failed : .canceled
-            content.note = nil
+            content.note = content.phase == .failed ? PrintActivityAttributes.ContentState(s, now: now).note : nil
             if content.phase == .finished { content.percent = 100 }
         }
         return end(content, now: now, dismissAfter: 10 * 60)

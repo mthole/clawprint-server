@@ -10,6 +10,8 @@ import Testing
 private actor TestRelay: RelayTransport {
   var packets: [RelayEnvelope] = []
   var denied = false
+  var attention = true
+  func simulateLegacy() { attention = false }
   var loseResponse = false
   func lose(_ value: Bool) { loseResponse = value }
   func block() { denied = true }
@@ -20,7 +22,7 @@ private actor TestRelay: RelayTransport {
     let event = try JSONDecoder().decode(RelayMessage.self, from: envelope.data)
     if loseResponse { throw RelayFailure.limited }
     let channel = event.scope == nil ? "test-channel" : "other-channel"
-    return RelayReceipt(channel: event.activity == "start" ? channel : nil, scope: event.scope)
+    return RelayReceipt(channel: event.activity == "start" ? channel : nil, scope: event.scope, supportsAttention: attention)
   }
 }
 
@@ -91,6 +93,47 @@ private actor TestRelay: RelayTransport {
       #expect(try JSONDecoder().decode(RelayMessage.self, from: latest[3].data).kind == "revoke")
     }
     await #expect(throws: RelayFailure.self) { try await restarted.test(first) }
+  }
+
+  @Test(arguments: [true, false])
+  func hostedAttentionUsesOnlyAdvertisedCategories(legacy: Bool) async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try setup(first)
+    let transport = TestRelay()
+    if legacy { await transport.simulateLegacy() }
+    let api = try NotificationRelay(directory: directory, transport: transport)
+    let mute = AlertOptions(muted: [.runoutNotice, .runoutPause])
+    _ = try await api.notificationOptions(for: first, updating: mute)
+    try await api.enable(first)
+    let t = Date()
+    var snap = try PushTests().snapshot(.running)
+    snap.jobName = "private filename"
+    await api.handle(.init(kind: .started, at: t, jobName: snap.jobName), snapshot: snap, now: t)
+    let hms = HMSEntry(attr: 0x1800_2000, code: 0x0003_0001)
+    snap.hms = [hms]
+    await api.handle(.init(kind: .hmsWarning, at: t + 1, detail: "private location", code: hms.id),
+                     snapshot: snap, now: t + 1)
+    snap.gcodeState = .pause
+    await api.handle(.init(kind: .paused, at: t + 26, code: "runout"), snapshot: snap, now: t + 26)
+    snap.gcodeState = .running
+    snap.hms = []
+    await api.progress(snap, now: t + 27)
+    await api.handle(.init(kind: .offlineMidPrint, at: t + 150), snapshot: snap, now: t + 150)
+    await api.progress(snap, now: t + 155)
+    let packets = await transport.packets
+    let messages = try packets.map { try JSONDecoder().decode(RelayMessage.self, from: $0.data) }
+    let updates = messages.filter { $0.activity == "update" }
+    #expect(updates.count == 5)
+    #expect(updates.allSatisfy { $0.kind == "progress" && $0.eventID == nil })
+    #expect(updates.compactMap(\.attention) == (legacy ? [] : [.purging, .runout, .offline]))
+    #expect(updates.last?.end != nil)
+    #expect(messages.filter { $0.kind == "offlineMidPrint" }.count == 1)
+    for packet in packets {
+      let text = String(decoding: packet.data, as: UTF8.self)
+      for forbidden in ["private", hms.id, "AMS HT", "note", "detail"] {
+        #expect(!text.contains(forbidden))
+      }
+    }
   }
 
   @Test func hostedChoicesArePerPhoneAndPreserveActivityOnlyPackets() async throws {
