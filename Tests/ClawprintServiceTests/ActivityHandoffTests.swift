@@ -108,6 +108,54 @@ extension PushTests {
         #expect(await sender.sent.count == delivered.count + 1)
     }
 
+    @Test func finishAfterPrinterOutageEndsBothLiveActivities() async throws {
+        let sender = FakeSender()
+        let (coordinator, store, dir) = try coordinator(sender)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.register(Device(token: "beta", environment: .production, pushToStartToken: "beta-start"))
+        try await startJob(sender, store, coordinator)
+        var job = try longJob()
+        job.layer = 492
+        job.totalLayers = 523
+        job.percent = 96
+        job.remainingMinutes = 11
+        var events = EventEngine()
+        _ = events.observe(job, at: t0 + 60)
+        await coordinator.progress(job, now: t0 + 60)
+        let channels = Set(await store.state.channels.values)
+        try #require(channels.count == 2)
+
+        // Reports stop before the last layer. An unavailable printer is not a finished job.
+        let outage = try #require(events.tick(now: t0 + 181).first { $0.kind == .offlineMidPrint })
+        await coordinator.handle(outage, snapshot: job, now: t0 + 181)
+        let notices = await sender.sent.filter { $0.content["attention"] as? String == "offline" }
+        #expect(Set(notices.map(\.target)) == channels)
+        #expect(await sender.deleted.isEmpty)
+
+        // The first fresh report after reconnection is already terminal.
+        job.gcodeState = .finish
+        job.layer = 523
+        job.percent = 100
+        job.remainingMinutes = 0
+        let recovered = t0 + 20 * 60
+        let finish = try #require(events.observe(job, at: recovered).first { $0.kind == .finished })
+        await coordinator.handle(finish, snapshot: job, now: recovered)
+        await coordinator.progress(job, now: recovered + 10)
+        #expect(!events.observe(job, at: recovered + 10).contains { $0.kind == .finished })
+        let ends = await sender.sent.filter { $0.event == "end" }
+        #expect(ends.count == 2)
+        #expect(Set(ends.map(\.target)) == channels)
+        for end in ends {
+            #expect(end.content["phase"] as? String == "finished")
+            #expect(end.content["percent"] as? Int == 100)
+            #expect(end.content["attention"] == nil)
+        }
+        #expect(Set(await sender.deleted) == channels)
+        let persisted = try DeviceStore(directory: dir)
+        #expect(await persisted.state.planner.active == nil)
+        #expect(await persisted.state.channels.isEmpty)
+    }
+
     @Test func onlyLatestAttentionCanRetryOnAnActiveChannel() async throws {
         let sender = FakeSender()
         let (c, store, dir) = try coordinator(sender)
