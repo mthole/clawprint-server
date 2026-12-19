@@ -132,7 +132,7 @@ struct ViewerStatus: Encodable {
         }
         let warning = p.printError.map { $0.text ?? "Printer error \($0.id)" }
             ?? p.hms.first(where: { $0.severity == .serious || $0.severity == .fatal }).map { $0.text ?? "Check \($0.module)" }
-        printer = Print(state: idle ? "IDLE" : p.gcodeState.raw, job: idle ? nil : p.jobName,
+        printer = Print(state: idle ? "IDLE" : p.gcodeState.raw, job: idle ? nil : p.jobName.map(PrintName.display),
             stage: p.isPrinting ? p.stage?.name : nil, issue: idle ? nil : warning,
             percent: idle ? nil : p.percent, firstLayerChecked: report.firstLayerChecked, layer: idle ? nil : p.layer, totalLayers: idle ? nil : p.totalLayers,
             minutes: p.isPrinting ? p.remainingMinutes : nil,

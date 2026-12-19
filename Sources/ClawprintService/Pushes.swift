@@ -24,7 +24,7 @@ public enum Pushes {
     public static func alert(for event: PrinterEvent, scope: String? = nil, controls: Bool = true,
                              target: String? = nil) -> APNsRequest {
         var alert: [String: Any] = ["title": event.title, "body": event.body]
-        if let job = event.jobName { alert["subtitle"] = job }
+        if let job = event.jobName { alert["subtitle"] = PrintName.display(job) }
         var aps: [String: Any] = [
             "alert": alert,
             "sound": "default",
@@ -105,7 +105,7 @@ public enum Pushes {
         ]
         if event != .end { aps["stale-date"] = Int(now.addingTimeInterval(10 * 60).timeIntervalSince1970) }
         if let dismissAt { aps["dismissal-date"] = Int(dismissAt.timeIntervalSince1970) }
-        if let alert { aps["alert"] = ["title": alert.title, "body": alert.body] }
+        if let alert { aps["alert"] = ["title": alert.title, "body": PrintName.display(alert.body)] }
         if event == .start, let attributes {
             aps["attributes-type"] = "PrintActivityAttributes"
             var values = ["jobName": attributes.jobName, "printerName": attributes.printerName]

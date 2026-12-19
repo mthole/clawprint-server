@@ -69,7 +69,7 @@ struct ViewerTests {
         try invite(Int(Date.now.timeIntervalSince1970) + 298)
         let session = try #require(try await viewers.redeem(code))
         let cookie: HTTPFields = [.cookie: "__Host-clawprint=" + session]
-        _ = await api.monitor.receive(Data(#"{"print":{"command":"push_status","gcode_state":"RUNNING","mc_percent":61,"subtask_name":"Planter","task_id":"private-id","gcode_file":"private.3mf","ipcam":{"rtsp_url":"rtsps://private"}}}"#.utf8), at: .now)
+        _ = await api.monitor.receive(Data(#"{"print":{"command":"push_status","gcode_state":"RUNNING","mc_percent":61,"subtask_name":"Pilot&amp;apos;s Planter","task_id":"private-id","gcode_file":"private.3mf","ipcam":{"rtsp_url":"rtsps://private"}}}"#.utf8), at: .now)
         try await Application(router: api.router()).test(.router) { client in
             for path in ["/watch/status","/watch/camera/stream.m3u8","/live/frame.jpeg","/live/stream.m3u8","/live/stream.ts"] {
                 try await client.execute(uri: path, method: .get) { #expect($0.status == .unauthorized) }
@@ -77,7 +77,7 @@ struct ViewerTests {
             try await client.execute(uri: "/watch/status", method: .get, headers: cookie) {
                 #expect($0.status == .ok)
                 let data = String(buffer: $0.body)
-                #expect(data.contains("Planter"))
+                #expect(data.contains("Pilot's Planter") && !data.contains("&amp;"))
                 #expect(data.contains("61"))
                 for field in ["private","cameraPath","taskID","jobFile","activityChannel","device","history","rtsp","apiToken"] {
                     #expect(!data.contains(field))

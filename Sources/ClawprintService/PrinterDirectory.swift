@@ -41,7 +41,7 @@ struct PrinterSummary: Encodable, Sendable {
         } else { pickedUp = false }
         state = pickedUp ? "IDLE" : p?.gcodeState.raw
         let idle = state == "IDLE"
-        job = home || idle ? nil : p?.jobName
+        job = home || idle ? nil : p?.jobName.map(PrintName.display)
         percent = idle ? nil : p?.percent
         minutes = p?.isPrinting == true ? p?.remainingMinutes : nil
         let active = r.alerts.filter { !$0.dismissed }

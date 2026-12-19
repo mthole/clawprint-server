@@ -25,14 +25,21 @@ struct CurrentAlerts: Sendable {
         if p.isPrintingWithoutFilament {
             add("NO_FILAMENT","Extruder","The printer is moving without filament. Check the feed.",.error)
         }
-        for e in p.hms.sorted(by: { $0.severity > $1.severity }) {
+        // Prefer a message with instructions over an untranslated code at
+        // the same severity. Keep every distinct report in the details list.
+        let entries = p.hms.sorted {
+            if $0.severity != $1.severity { return $0.severity > $1.severity }
+            if ($0.text == nil) != ($1.text == nil) { return $0.text != nil }
+            return $0.id < $1.id
+        }
+        for e in entries {
             let level: Alert.Level = switch e.severity {
             case .fatal, .serious: .error
             case .info: .info
             default: .warning
             }
             let source = e.module == "unknown" ? "Printer" : e.module.prefix(1).uppercased() + e.module.dropFirst()
-            add(e.id,source,e.text ?? "Check the printer for details about this warning.",level)
+            add(e.id,source,e.text ?? "HMS \(e.id) · No description available.",level)
         }
         list = next
     }

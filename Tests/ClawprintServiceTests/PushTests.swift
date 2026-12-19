@@ -135,6 +135,19 @@ actor FakeSender: PushSender {
         #expect(Pushes.alert(for: e).payload.dictionary["snapshot"] == nil) // the extension builds the URL itself
     }
 
+    @Test func escapedTitlesAreForDisplayOnly() throws {
+        let raw = "Pilot&amp;apos;s R&amp;D"
+        let event = PrinterEvent(kind: .started, at: t0, jobName: raw)
+        let alert = try #require(Pushes.alert(for: event).payload.dictionary["aps"] as? [String: Any])
+        #expect((alert["alert"] as? [String: String])?["subtitle"] == "Pilot's R&D")
+        #expect(alert["thread-id"] as? String == "print-" + raw)
+        let start = Pushes.activity(.start, content: .init(phase: .printing, percent: 1),
+            at: t0, priority: 10, attributes: .init(jobName: raw), alert: ("Printing", raw))
+        let frame = try #require(start.payload.dictionary["aps"] as? [String: Any])
+        #expect((frame["attributes"] as? [String: String])?["jobName"] == raw)
+        #expect((frame["alert"] as? [String: String])?["body"] == "Pilot's R&D")
+    }
+
     @Test func activityPushesExpire() {
         let content = PrintActivityAttributes.ContentState(phase: .printing, percent: 40)
         #expect(Pushes.activity(.update, content: content, at: t0, priority: 5).expiration == t0 + 3600)

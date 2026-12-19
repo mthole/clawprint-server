@@ -54,7 +54,7 @@ struct EditorAction: Decodable, Sendable {
         let report = await api.monitor.report
         let changed = InventoryConflict("Status changed. Reopen the control and try again.")
         guard report.version == version, report.recent(at:.now,within:12), let p = report.printer else { throw changed }
-        let job = p.jobName ?? "the current print"
+        let job = p.jobName.map(PrintName.display) ?? "the current print"
         func command(_ command: PrinterCommand, _ prompt: Prompt) throws -> Plan {
             guard api.commandsEnabled else { throw InventoryConflict("Printer controls are disabled on this server.") }
             if let reason = HTTPAPI.refusal(for:command,printer:p,alertTask:nil) { throw InventoryConflict(reason) }

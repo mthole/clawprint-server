@@ -91,6 +91,24 @@ struct EditorTests {
         #expect(throws:DecodingError.self) { try action("drying",v) }
     }
 
+    @Test func unnamedReportsStayIdentifiableAndNeverBuryInstructions() throws {
+        let known = HMSEntry(attr: 0x0500_0600, code: 0x0002_0004)
+        let blank = HMSEntry(attr: 0x0500_0600, code: 0x0002_0005)
+        var p = PrinterSnapshot(report: ["gcode_state":"RUNNING"])
+        var current = CurrentAlerts()
+        p.hms = [blank, blank, known]
+        current.observe(p, now: now, reset: false)
+        #expect(current.list.map(\.code) == [known.id, blank.id])
+        let item = try #require(current.list.last)
+        #expect(item.source == "Mainboard" && item.level == .error && item.message.contains(blank.id))
+        p.hms.reverse()
+        current.observe(p, now: now + 1, reset: false)
+        #expect(current.list.last?.id == item.id)
+        p.hms.removeAll()
+        current.observe(p, now: now + 2, reset: false)
+        #expect(current.list.isEmpty)
+    }
+
     @Test func dismissTracksOnlyOneOccurrenceAndPreservesFault() async throws {
         let monitor = Monitor()
         let fault = Data(#"{"print":{"command":"push_status","msg":0,"gcode_state":"RUNNING","hms":[{"attr":402691840,"code":196609},{"attr":402691840,"code":196609}],"print_error":402685969}}"#.utf8)
