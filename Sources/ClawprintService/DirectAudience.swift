@@ -76,10 +76,10 @@ struct DirectAudience: Sendable {
         guard self.key == key, state.changingChannels != true else { return nil }
         if binding.legacy { return state.channel(for: printer, environment: environment) }
         guard let entry = state.listeners?[digest], entry.matches(phone, key: key),
-              state.planner.active != nil else { return nil }
-        if let task = entry.task, let current = printer.taskID {
-            guard task == current else { return nil }
-        } else if entry.job != printer.jobName { return nil }
+              printer.taskID != nil || printer.jobName != nil,
+              state.planner.matchesRun(printer) else { return nil }
+        // PREPARE can lack both fields. The persisted planner learns them on
+        // the first identified report while the listener keeps its original channel.
         return entry.channel
     }
 }

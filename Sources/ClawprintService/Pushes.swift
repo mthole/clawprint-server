@@ -92,6 +92,7 @@ public enum Pushes {
         attributes: PrintActivityAttributes? = nil,
         alert: (title: String, body: String)? = nil,
         channelID: String? = nil,
+        taskID: String? = nil,
         dismissAt: Date? = nil,
         scope: String? = nil
     ) -> APNsRequest {
@@ -107,15 +108,20 @@ public enum Pushes {
         if let alert { aps["alert"] = ["title": alert.title, "body": alert.body] }
         if event == .start, let attributes {
             aps["attributes-type"] = "PrintActivityAttributes"
-            var data = (try! JSONSerialization.jsonObject(with: JSONEncoder().encode(attributes))) as? [String: Any] ?? [:]
-            if let scope { data["scope"] = scope }
-            if let channelID { data["runID"] = activityID(channelID) }
-            aps["attributes"] = data
+            var values = ["jobName": attributes.jobName, "printerName": attributes.printerName]
+            values["taskID"] = taskID
+            values["scope"] = scope
+            values["runID"] = channelID.map(activityID)
             if let channelID {
+                // A phone may see both cards before the old dismissal arrives.
+                // Only include a fingerprint in the app-visible attributes.
+                values["channelKey"] = SHA256.hash(data: Data(channelID.utf8)).prefix(12)
+                    .map { String(format: "%02x", $0) }.joined()
                 aps["input-push-channel"] = channelID
             } else {
                 aps["input-push-token"] = 1
             }
+            aps["attributes"] = values
         }
         return APNsRequest(
             pushType: .liveactivity,
@@ -145,6 +151,9 @@ public struct ActivityPlanner: Codable, Sendable {
     public private(set) var active: PrintActivityAttributes?
     /// The print run the activity is for (`task_id`), to notice a different print after a restart.
     public private(set) var activeTaskID: String?
+    /// PREPARE can precede both identifiers. A real job named "Print" must
+    /// still be distinguished from our temporary display label.
+    private var missingJobName: Bool?
     public private(set) var lastSent: PrintActivityAttributes.ContentState?
     public private(set) var lastProgressAt: Date?
     /// The last end sent, for a phone whose activity token arrives after it.
@@ -159,12 +168,13 @@ public struct ActivityPlanner: Codable, Sendable {
 
     // Saved in state.json: every field optional on the way in, so a file from an older version
     // still loads; the timings are settings, not state, and aren't saved.
-    private enum CodingKeys: String, CodingKey { case active, activeTaskID, lastSent, lastProgressAt, lastEnd }
+    private enum CodingKeys: String, CodingKey { case active, activeTaskID, missingJobName, lastSent, lastProgressAt, lastEnd }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         active = try c.decodeIfPresent(PrintActivityAttributes.self, forKey: .active)
         activeTaskID = try c.decodeIfPresent(String.self, forKey: .activeTaskID)
+        missingJobName = try c.decodeIfPresent(Bool.self, forKey: .missingJobName)
         lastSent = try c.decodeIfPresent(PrintActivityAttributes.ContentState.self, forKey: .lastSent)
         lastProgressAt = try c.decodeIfPresent(Date.self, forKey: .lastProgressAt)
         lastEnd = try c.decodeIfPresent(Ended.self, forKey: .lastEnd)
@@ -175,13 +185,15 @@ public struct ActivityPlanner: Codable, Sendable {
     public mutating func handle(_ event: PrinterEvent, snapshot s: PrinterSnapshot, now: Date) -> [Push] {
         switch event.kind {
         case .started:
-            let attributes = PrintActivityAttributes(jobName: event.jobName ?? "Print",
+            let name = event.jobName ?? s.jobName
+            let attributes = PrintActivityAttributes(jobName: name ?? "Print",
                 printerName: ProcessInfo.processInfo.environment["PRINTER_NAME"] ?? "Printer")
             let content = PrintActivityAttributes.ContentState(s, now: now)
             var pushes: [Push] = []
             if active != nil, let last = lastSent { pushes += end(last, now: now) } // never ended
             active = attributes
-            activeTaskID = event.taskID
+            activeTaskID = event.taskID ?? s.taskID
+            missingJobName = name == nil ? true : nil
             lastSent = content
             lastProgressAt = now
             lastEnd = nil
@@ -201,11 +213,28 @@ public struct ActivityPlanner: Codable, Sendable {
         }
     }
 
+    func matchesRun(_ s: PrinterSnapshot) -> Bool {
+        guard let active else { return false }
+        if let task = s.taskID, let expected = activeTaskID { return task == expected }
+        if let job = s.jobName, missingJobName != true { return job == active.jobName }
+        return true
+    }
+
+    private mutating func learnIdentity(_ s: PrinterSnapshot) {
+        if activeTaskID == nil { activeTaskID = s.taskID }
+        if missingJobName == true, let job = s.jobName {
+            active?.jobName = job
+            missingJobName = nil
+        }
+    }
+
     /// Call with each new snapshot (or every few seconds).
     public mutating func progress(_ s: PrinterSnapshot, now: Date) -> [Push] {
-        guard active != nil, s.isPrinting else { return [] }
-        let content = PrintActivityAttributes.ContentState(s, now: now, note: s.gcodeState == .pause ? lastSent?.note : nil)
+        guard s.isPrinting, matchesRun(s) else { return [] }
+        learnIdentity(s)
+        var content = PrintActivityAttributes.ContentState(s, now: now, note: s.gcodeState == .pause ? lastSent?.note : nil)
         guard let last = lastSent else { return send(content, priority: 5, now: now) }
+        if s.percent == nil { content.percent = last.percent }
         if content.phase != last.phase { return send(content, priority: 10, now: now) } // e.g. resumed
         let since = now.timeIntervalSince(lastProgressAt ?? .distantPast)
         let etaMoved = switch (content.endsAt, last.endsAt) {
@@ -223,12 +252,10 @@ public struct ActivityPlanner: Codable, Sendable {
     /// Once, with the first full report after the service starts: an activity left from before
     /// a restart whose print is over, or that belongs to a different print, is ended.
     public mutating func reconcile(_ s: PrinterSnapshot, now: Date) -> [Push] {
-        guard let attributes = active, let last = lastSent else { return [] }
-        let otherPrint = if let id = s.taskID, let mine = activeTaskID { id != mine }
-                         else if let job = s.jobName { job != attributes.jobName }
-                         else { false }
+        guard active != nil, let last = lastSent else { return [] }
+        let otherPrint = !matchesRun(s)
         guard otherPrint || !s.isPrinting else {
-            if activeTaskID == nil { activeTaskID = s.taskID } // same print: learn its id
+            learnIdentity(s)
             return []
         }
         var content = last
@@ -250,6 +277,7 @@ public struct ActivityPlanner: Codable, Sendable {
                               dismissAfter: TimeInterval = 30 * 60) -> [Push] {
         active = nil
         activeTaskID = nil
+        missingJobName = nil
         lastSent = nil
         let dismissAt = now.addingTimeInterval(dismissAfter)
         lastEnd = Ended(content: content, dismissAt: dismissAt)

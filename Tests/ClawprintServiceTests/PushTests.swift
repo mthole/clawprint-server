@@ -10,18 +10,38 @@ actor FakeSender: PushSender {
     var channelError: APNsError? = APNsError(status: 400, reason: "BroadcastFeatureNotEnabled")
     var dead: Set<String> = []
 
+    private var holdStart = false
+    private var pendingStart: CheckedContinuation<Void, Never>?
+    private var rejectBroadcast = false
+    var isWaiting: Bool { pendingStart != nil }
+    func holdNextStart() { holdStart = true }
+    func releaseStart() {
+        holdStart = false
+        pendingStart?.resume()
+        pendingStart = nil
+    }
+    func failNextBroadcast() { rejectBroadcast = true }
+    func setChannelUnavailable() { channelError = APNsError(status: 503, reason: "ServiceUnavailable") }
     func setChannelWorks() { channelError = nil }
     var unreachable = false
     func setUnreachable(_ value: Bool) { unreachable = value }
     func kill(_ token: String) { dead.insert(token) }
 
     func send(_ push: APNsRequest, toDevice deviceToken: String, environment: APNsEnvironment) async throws {
+        if holdStart, (push.payload.dictionary["aps"] as? [String: Any])?["event"] as? String == "start" {
+            holdStart = false
+            await withCheckedContinuation { pendingStart = $0 }
+        }
         if dead.contains(deviceToken) { throw APNsError(status: 410, reason: "Unregistered") }
         if unreachable { throw URLError(.cannotConnectToHost) }
         sent.append(Sent(kind: "device", target: deviceToken, request: push))
     }
     func broadcast(_ push: APNsRequest, channelID: String, environment: APNsEnvironment) async throws {
         if unreachable { throw URLError(.cannotConnectToHost) }
+        if rejectBroadcast {
+            rejectBroadcast = false
+            throw APNsError(status: 503, reason: "ServiceUnavailable")
+        }
         sent.append(Sent(kind: "broadcast", target: channelID, request: push))
     }
     var channelsMade = 0

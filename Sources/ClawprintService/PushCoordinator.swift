@@ -16,8 +16,8 @@ extension APNsClient: PushSender {}
 /// the Live Activity (started by push-to-start, updated over a broadcast channel made for that
 /// print when Apple allows one, otherwise to each activity's own token).
 ///
-/// The planner lives here and changes only between awaits, so the event consumer and the
-/// progress timer can't overwrite each other's decisions; the store just persists it.
+/// Serialize event and timer deliveries, including their APNs awaits. A finish during
+/// a handoff must reach the new channel even if the old channel is still being retired.
 public actor PushCoordinator {
     private let sender: any PushSender
     private let store: DeviceStore
@@ -78,6 +78,21 @@ public actor PushCoordinator {
         return direct.key == key
     }
 
+    private var retryStart: [APNsEnvironment: Date] = [:]
+    private var retryEnd: [String: Date] = [:]
+    private var delivering = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    private func beginDelivery() async {
+        if !delivering { delivering = true; return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func finishDelivery() {
+        if waiting.isEmpty { delivering = false }
+        else { waiting.removeFirst().resume() }
+    }
+
     public init(sender: any PushSender, store: DeviceStore, planner: ActivityPlanner, logger: Logger) {
         self.sender = sender
         self.store = store
@@ -98,23 +113,26 @@ public actor PushCoordinator {
             nextAttempt = [:]
         }
         await store.flushRetirements(using: sender, now: now)
+        await flushChannelEnds(at: now)
         return true
     }
 
     public func handle(_ event: PrinterEvent, snapshot: PrinterSnapshot?, now: Date = Date()) async {
+        await beginDelivery()
+        defer { finishDelivery() }
         guard await prepareDelivery(now: now) else { return }
         if event.kind == .started && snapshot != nil { recovering = false }
         let audience = await audience()
         let available = direct.map { $0.controls && $0.binding.permit($0.principal)?.edit == true } ?? true
         let alert = Pushes.alert(for: event, scope: audience.scope, controls: available, target: direct?.eventTarget)
         let pushes = snapshot.map { planner.handle(event, snapshot: $0, now: now) } ?? []
-        let safe = await persist(pushes)
+        let stamp = await persist(pushes, at: now)
         let topic = AlertTopic(event)
         for device in audience.devices where device.alertOptions?.allows(topic) != false {
             guard await stillListening(device, scope: audience.scope) else { continue }
             await deliver(alert, to: device.token, environment: device.environment, dropDevice: true)
         }
-        if safe { for push in pushes { await deliver(push, now: now) } }
+        if let stamp { for push in pushes { await deliver(push, now: stamp) } }
     }
 
     public func dryerConfirmed(_ unit: String) async {
@@ -141,7 +159,10 @@ public actor PushCoordinator {
     }
 
     public func progress(_ snapshot: PrinterSnapshot, now: Date = Date()) async {
+        await beginDelivery()
+        defer { finishDelivery() }
         guard await prepareDelivery(now: now) else { return }
+        let previousTask = planner.activeTaskID, previousAttributes = planner.active
         var pushes: [ActivityPlanner.Push] = []
         if !reconciled {
             reconciled = true
@@ -154,12 +175,125 @@ public actor PushCoordinator {
         }
         recovering = false
         pushes += planner.progress(snapshot, now: now)
-        guard !pushes.isEmpty else {
-            if additional { await updateListeners(nil, at: now, join: snapshot.isPrinting) }
-            return
+        if !pushes.isEmpty {
+            guard let stamp = await persist(pushes, at: now) else { return }
+            for push in pushes { await deliver(push, now: stamp) }
+        } else {
+            if previousTask != planner.activeTaskID || previousAttributes != planner.active {
+                do { try await store.setPlanner(planner) }
+                catch { logger.error("Unable to persist updated print identity") }
+            }
+            if additional { await updateListeners(nil, at: now, join: snapshot.isPrinting && planner.matchesRun(snapshot)) }
         }
-        guard await persist(pushes) else { return }
-        for push in pushes { await deliver(push, now: now) }
+        if !additional { await continueLongPrint(snapshot, now: now) }
+    }
+
+    private func needsHandoff(started: Date, now: Date, content: PrintActivityAttributes.ContentState) -> Bool {
+        let lifetimeLeft = 8 * 3600 - now.timeIntervalSince(started)
+        guard lifetimeLeft <= 15 * 60 else { return false }
+        if content.phase == .printing, let end = content.endsAt, end > now,
+           end.timeIntervalSince(now) + 120 < lifetimeLeft { return false }
+        return true
+    }
+
+    // A fresh, matching printer report is required on every attempt. Leave 15 minutes
+    // for a retry before ActivityKit's 8-hour limit. Pauses have no reliable ETA.
+    private func continueLongPrint(_ snapshot: PrinterSnapshot, now: Date) async {
+        guard snapshot.isPrinting, let attributes = planner.active else { return }
+        let state = await store.state
+        if state.channels.keys.contains(where: { state.channelStarts?[$0] == nil }) {
+            do { try await store.dateExistingChannels(at: now) }
+            catch { logger.error("Couldn't date existing Live Activity channels") }
+        }
+        for env in APNsEnvironment.allCases {
+            guard let old = state.channel(for: snapshot, environment: env),
+                  let started = state.channelStarts?[env],
+                  now >= (retryStart[env] ?? .distantPast) else { continue }
+            let lifetimeLeft = 8 * 3600 - now.timeIntervalSince(started)
+            guard lifetimeLeft <= 15 * 60 else { continue }
+            if snapshot.gcodeState == .running, let minutes = snapshot.remainingMinutes,
+               minutes >= 0, Double(minutes) * 60 + 120 < lifetimeLeft { continue }
+            let eligible = await audience().devices.filter { $0.environment == env && $0.pushToStartToken != nil }
+            guard !eligible.isEmpty else { continue }
+            retryStart[env] = now + 120
+            let candidate: String
+            do { candidate = try await sender.createChannel(environment: env) }
+            catch {
+                logger.warning("Live Activity continuation channel unavailable in \(env), will retry")
+                continue
+            }
+            guard !candidate.isEmpty, candidate != old else { continue }
+            let paused = snapshot.gcodeState == .pause
+            var content = PrintActivityAttributes.ContentState(snapshot, now: now,
+                note: paused ? planner.lastSent?.note : nil)
+            if snapshot.percent == nil, let last = planner.lastSent { content.percent = last.percent }
+            // Only ActivityKit starts. No new printer event, audible alert or accounting run.
+            var request = Pushes.activity(.start, content: content, at: now, priority: 10, attributes: attributes,
+                alert: (paused ? "Print still paused" : "Print continuing", attributes.jobName), channelID: candidate,
+                taskID: planner.activeTaskID)
+            request.expiration = now + 120
+            do { try await store.stageReplacement(candidate, for: env, at: now, content: content) }
+            catch {
+                try? await sender.deleteChannel(candidate, environment: env)
+                logger.error("Couldn't stage Live Activity continuation")
+                continue
+            }
+            var accepted = false
+            var attempted = Set<String>()
+            for phone in eligible {
+                guard await stillListening(phone, scope: nil),
+                      let current = await registrations.devices.first(where: { $0.token == phone.token && $0.environment == env }),
+                      let token = current.pushToStartToken, attempted.insert(token).inserted else { continue }
+                if await deliver(request, to: token, environment: env, dropDevice: false) { accepted = true }
+            }
+            if accepted {
+                do {
+                    if try await store.replaceChannel(old, with: candidate, for: env, at: now) {
+                        retryStart[env] = nil
+                        logger.notice("Live Activity continuation accepted in \(env)")
+                    }
+                } catch {
+                    logger.error("Couldn't persist Live Activity continuation in \(env)")
+                }
+            } else {
+                logger.warning("No Live Activity continuation accepted in \(env), keeping original channel")
+            }
+            // Even if a start timed out, the phone may have received it. End
+            // whichever channel is no longer authoritative before deleting it.
+            await flushChannelEnds(at: now)
+        }
+    }
+
+    private func flushChannelEnds(at now: Date) async {
+        let state = await store.state
+        for entry in state.channelEnds ?? [] {
+            let env = entry.environment
+            guard now >= (retryEnd[entry.id] ?? .distantPast) else { continue }
+            let age = now.timeIntervalSince(entry.timestamp)
+            guard entry.content != nil || age >= 3600 else { continue }
+            retryEnd[entry.id] = now + 120
+            do {
+                let current = state.channels[env] == entry.id
+                if let content = entry.content, age < 5 * 3600 {
+                    let end = Pushes.activity(.end, content: content, at: max(now, entry.timestamp),
+                                              priority: 10, dismissAt: entry.dismissAt)
+                    try await sender.broadcast(end, channelID: entry.id, environment: env)
+                    // The current channel is deleted when the next print starts.
+                    // Leave old channels an hour to deliver the cached dismissal.
+                    try await store.resolve(entry, removeFromQueue: current)
+                } else {
+                    if !current { try await sender.deleteChannel(entry.id, environment: env) }
+                    try await store.resolve(entry, removeFromQueue: true)
+                }
+                retryEnd[entry.id] = nil
+            } catch let error as APNsError where error.channelIsGone {
+                if state.channels[env] == entry.id { try? await store.setChannel(nil, for: env) }
+                try? await store.resolve(entry, removeFromQueue: true)
+                retryEnd[entry.id] = nil
+            } catch {
+                logger.warning("Live Activity end pending in \(env), will retry")
+            }
+        }
     }
 
     /// A phone sent tokens. One whose activity token arrived late (no channel) gets the
@@ -182,7 +316,8 @@ public actor PushCoordinator {
         }
     }
 
-    private func persist(_ pushes: [ActivityPlanner.Push]) async -> Bool {
+    private func persist(_ pushes: [ActivityPlanner.Push], at now: Date) async -> Date? {
+        guard !pushes.isEmpty else { return now }
         // One report can end the previous run and start another. Capture the end from the
         // transition itself, before the new planner replaces the old targets on disk.
         var starting = false
@@ -195,20 +330,15 @@ public actor PushCoordinator {
             }
         }
         do {
-            if let ending {
-                let audience = await audience()
-                try await store.setPlanner(planner, starting: starting, ending: ending,
-                                           scope: audience.scope, devices: audience.devices)
-            } else {
-                try await store.setPlanner(planner, starting: starting)
-            }
-            return true
+            let recipients = await audience()
+            return try await store.setPlanner(planner, starting: starting, ending: ending,
+                scope: recipients.scope, devices: recipients.devices, sendingAt: now)
         } catch {
             planner = await store.state.planner
             reconciled = false
             recovering = true
             logger.error("Could not save the Live Activity state.")
-            return false
+            return nil
         }
     }
 
@@ -232,11 +362,13 @@ public actor PushCoordinator {
                 channels[environment] = await newChannel(for: environment)
             }
             // Publish only this run’s fresh channels, never those being replaced.
-            try? await store.channelsReady(channels)
+            retryStart.removeAll()
+            try? await store.channelsReady(channels, at: now)
             for device in devices {
                 guard let token = device.pushToStartToken, await stillListening(device, scope: nil) else { continue }
                 let request = Pushes.activity(.start, content: content, at: now, priority: 10, attributes: attributes,
-                                              alert: (alert, attributes.jobName), channelID: channels[device.environment])
+                                              alert: (alert, attributes.jobName), channelID: channels[device.environment],
+                                              taskID: planner.activeTaskID)
                 await deliver(request, to: token, environment: device.environment, dropDevice: false)
             }
         case .update(let content, let priority):
@@ -258,7 +390,7 @@ public actor PushCoordinator {
         let starting: Bool
         if case .start = change { starting = true; nextAttempt = [:] } else { starting = false }
         for (id, entry) in listeners {
-            if starting || eligible[id].map({ entry.matches($0, key: scope) }) != true || now.timeIntervalSince(entry.started) > 7.8 * 3600 {
+            if starting || eligible[id].map({ entry.matches($0, key: scope) }) != true {
                 retiring.append(entry)
                 listeners[id] = nil
                 dirty = true
@@ -280,7 +412,9 @@ public actor PushCoordinator {
             }
         }
         if join, let attributes = planner.active, let content = planner.lastSent {
-            for (id, device) in eligible where listeners[id] == nil {
+            for (id, device) in eligible {
+                let previous = listeners[id]
+                if let previous, !needsHandoff(started: previous.started, now: now, content: content) { continue }
                 guard let token = device.pushToStartToken, let consent = device.printers?[scope]?.id,
                       now >= (nextAttempt[id] ?? .distantPast), await stillListening(device, scope: scope) else { continue }
                 nextAttempt[id] = now.addingTimeInterval(180)
@@ -290,15 +424,18 @@ public actor PushCoordinator {
                     try? await sender.deleteChannel(channel, environment: device.environment)
                     continue
                 }
-                let payload = Pushes.activity(.start, content: content, at: now, priority: 10, attributes: attributes,
-                    alert: ("Print in progress", attributes.jobName), channelID: channel, scope: scope)
-                do {
-                    try await sender.send(payload, toDevice: token, environment: device.environment)
-                } catch {
-                    if let problem = error as? APNsError, problem.tokenIsGone { try? await registrations.dropToken(token) }
+                let title = previous == nil ? "Print in progress" : "Print continuing"
+                var payload = Pushes.activity(.start, content: content, at: now, priority: 10, attributes: attributes,
+                    alert: (title, attributes.jobName), channelID: channel, taskID: planner.activeTaskID, scope: scope)
+                payload.expiration = now + 120
+                do { try await store.stageReplacement(channel, for: device.environment, at: now, content: content) }
+                catch {
                     try? await sender.deleteChannel(channel, environment: device.environment)
                     continue
                 }
+                guard await stillListening(device, scope: scope),
+                      await deliver(payload, to: token, environment: device.environment, dropDevice: false),
+                      await stillListening(device, scope: scope) else { continue }
                 listeners[id] = DirectListener(scope: scope, consent: consent, environment: device.environment,
                     channel: channel, job: attributes.jobName, task: planner.activeTaskID, started: now, last: content)
                 nextAttempt[id] = nil
@@ -310,6 +447,7 @@ public actor PushCoordinator {
             catch { logger.error("Could not persist the printer’s Live Activities."); return }
             if !retiring.isEmpty { await store.flushRetirements(using: sender, now: now) }
         }
+        await flushChannelEnds(at: now)
     }
 
     /// Broadcast once per environment with a channel; per-activity tokens where there is none.
@@ -336,7 +474,9 @@ public actor PushCoordinator {
     /// A fresh broadcast channel for a new print, replacing (and deleting) the last one. Nil
     /// when Apple refuses (Broadcast Capability not enabled for the App ID yet.
     private func newChannel(for environment: APNsEnvironment) async -> String? {
-        if let old = await store.state.channels[environment] {
+        let state = await store.state
+        if let old = state.channels[environment],
+           state.channelEnds?.contains(where: { $0.id == old && $0.environment == environment }) != true {
             try? await sender.deleteChannel(old, environment: environment)
         }
         do {
@@ -348,14 +488,17 @@ public actor PushCoordinator {
         }
     }
 
-    private func deliver(_ request: APNsRequest, to token: String, environment: APNsEnvironment, dropDevice: Bool) async {
+    @discardableResult
+    private func deliver(_ request: APNsRequest, to token: String, environment: APNsEnvironment, dropDevice: Bool) async -> Bool {
         do {
             try await sender.send(request, toDevice: token, environment: environment)
+            return true
         } catch let error as APNsError where error.tokenIsGone {
             logger.notice("dropping a token APNs rejected: \(error)")
             if dropDevice { try? await registrations.expire(token: token) } else { try? await registrations.dropToken(token) }
         } catch {
             logger.error("push failed: \(error)")
         }
+        return false
     }
 }
