@@ -9,9 +9,9 @@
 **[Install on Linux](#install-on-linux)** · [iPhone](#iphone) · [Web dashboard](#web-dashboard) · [Home Assistant](#home-assistant) · [Filament check](#will-this-print-run-out) · [Upgrade](#upgrade) · [Help](#troubleshooting)
 
 > [!NOTE]
-> **The installer includes the web dashboard.** The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation, iOS 27 or later and Clawprint 0.2 build 4 or later. Use TestFlight build 6 or later for per-phone alert choices and personality packs. You can use the browser right away.
+> **The installer includes the web dashboard.** Start in your browser right away. The iPhone beta requires a private [TestFlight](https://testflight.apple.com/) invitation and iOS 27 or later. Use Clawprint 0.2 build 8 or later for multiple printers and Lock Screen warnings.
 
-**Which version should I install?** The [published Linux kit](#install-on-linux) targets one H2C. For a different Bambu Lab model or up to four printers on one host, [use the 0.7 preview](#test-the-multi-printer-preview). Each printer has separate camera, inventory and notification settings.
+**Already using Clawprint?** [Upgrade to 0.7.0](#upgrade) between prints. Keep the same pairing. A single printer opens directly. One Linux server can also monitor [up to four compatible printers](#add-another-printer).
 
 ## How it works
 
@@ -40,13 +40,13 @@ For [optional notifications](SECURITY.md#optional-notifications), the server sen
 
 Install [Docker Engine](https://docs.docker.com/engine/install/) and its [Compose plugin](https://docs.docker.com/compose/install/linux/) (v2.20 or later). Check that `docker info` and `docker compose version` work on the server. You’ll also need `curl`, `tar` and `sha256sum`.
 
-In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.6.0/clawprint-0.6.0.tar.gz) automatically selects the right image for your CPU.
+In a terminal on the server, choose a folder you’ll keep and run the commands below. The [Linux installer](https://github.com/mthole/clawprint-server/releases/download/v0.7.0/clawprint-0.7.0.tar.gz) automatically selects the right image for your CPU.
 
 ```sh
-curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.6.0/clawprint-0.6.0.tar.gz -o clawprint-0.6.0.tar.gz &&
-echo 'b1d15af2f659a713b3eacfdab7f9041fddae2f52a3eff277358085d24048af4f  clawprint-0.6.0.tar.gz' | sha256sum -c - &&
-tar -xzf clawprint-0.6.0.tar.gz &&
-cd clawprint-0.6.0
+curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.7.0/clawprint-0.7.0.tar.gz -o clawprint-0.7.0.tar.gz &&
+echo '1ca2a7bdd3d4c74f85e565e3edec84a3ec5a921d5098f4adbac74fd1b6b17b90  clawprint-0.7.0.tar.gz' | sha256sum -c - &&
+tar -xzf clawprint-0.7.0.tar.gz &&
+cd clawprint-0.7.0
 ```
 
 ### 2. Start the server
@@ -100,19 +100,19 @@ Each QR code works once and expires in five minutes. Run the command again for a
 
 Choose **Turn On** after pairing and allow notifications in iOS, or opt in later on your home Wi-Fi.
 
-1. Open **Clawprint → … → Settings → Print notifications**.
-2. Turn it on and tap **Send Test Notification**. Look for **Clawprint test**. You can do this with the printer idle and controls off.
+1. Open **Clawprint → … → Settings → Notifications**.
+2. Turn on **Print notifications** and tap **Send Test Notification**. Look for **Clawprint test**. You can do this with the printer idle and controls off.
 3. Allow **Live Activities** in iPhone Settings. The next print will show progress on the Lock Screen.
 
-With the matching iPhone preview, the Live Activity replaces the ETA with a warning when the printer needs help. For example, an empty AMS slot can show **Purging** while the printer is still moving, then **Refill** when it pauses. Tap the activity to open that printer. The ETA returns when the problem clears, even if the percentage hasn't changed.
+In build 8 or later, the Live Activity replaces the ETA with a warning when the printer needs help. For example, an empty AMS slot can show **Purging** while the printer is still moving, then **Refill** when it pauses. Tap the activity to open that printer. The ETA returns when the problem clears, even if the percentage hasn't changed.
 
-The optional push relay can show a fixed warning category when supported. Detailed messages, fault codes and slot names stay on the local connection.
+The optional push relay can show a fixed warning category when supported. Detailed messages, fault codes and slot names stay on the local connection. Open **… → Print history & alerts** for details. Three H2C mainboard codes without descriptions appear in **Mainboard diagnostics** during normal operation. A pause, failure, print error or specific warning message brings them back into the alert list.
 
-In **Settings → Alert types** (TestFlight build 6 or later), choose which events should reach this iPhone. For example, leave **Paused for a refill** on and turn **Runout detected** off to hear about a filament change only when the printer needs you. Other phones, Live Activities and print history keep their own behavior.
+In **Settings → Notifications**, open **Default alert types** or **Alert types** and choose which events should reach this iPhone. For example, leave **Paused for a refill** on and turn **Runout detected** off to hear about a filament change only when the printer needs you. Other phones, Live Activities and print history keep their own behavior.
 
 **Check the first layer** waits for 15 seconds of continued printing after the layer counter changes from 1 to 2. It asks you to look for lifting or gaps. A pause, inspection or gap in printer reports can delay or skip the reminder.
 
-In the 0.7 preview with the matching iPhone app, open **Settings → Notifications** for this phone’s preferences. **Settings → Personality** belongs to the selected printer. A setup admin can share a pack with all its iPhone and browser viewers or choose Quiet. Other packs stay on the phone. Earlier builds keep the choice local. [See how sharing works](QUICKSTART.md#choose-a-printer-personality).
+In **Settings → Personality**, choose a personality for the selected printer. A setup admin can share a pack with all its iPhone and browser viewers or choose Quiet. Other packs stay on the phone. Earlier builds keep the choice local. [See how sharing works](QUICKSTART.md#choose-a-printer-personality).
 
 Leave the server awake and online. [See what’s shared](SECURITY.md#optional-notifications).
 
@@ -169,20 +169,67 @@ Choose automatic deductions separately in **Filament & drying** on the phone. Cl
 
 ## Upgrade
 
-[Download and extract](#1-get-the-installer) the new installer next to the existing folder on the **same Linux server**. Keep your existing volumes and pairing. If you use notifications, update the app in TestFlight to 0.2 build 4 or later.
+**Already paired? Keep the app installed.** Upgrade the server on the same Linux host, then update Clawprint in TestFlight. Keep the original installer folder and Docker volumes. Skip `setup`, `pair` and `rotate`.
 
-Between prints, back up the previous folder and volumes. From the directory containing both folders, set `old` to your existing version (0.1.0 through 0.5.0) and run the following commands.
+These commands are for the standard 0.1–0.6 installer with the default `clawprint` project. If you changed Compose, use a different project name or run a development build, review [the migration notes](ARCHITECTURE.md#moving-from-060) first.
+
+### 1. Download while the old server runs
+
+Open a terminal **inside your current Clawprint folder**, where `./clawprint status` works. The commands use your current folder, so you do not have to edit a version number. The new folder goes beside it. Run each block as a whole, including the parentheses.
 
 ```sh
-old=clawprint-0.5.0
-"$old/clawprint" stop &&
-cp -p "$old/.env" clawprint-0.6.0/.env &&
-cd clawprint-0.6.0 &&
-./clawprint start &&
-./clawprint doctor --camera
+(
+  set -eu
+  test -f .env && test -x ./clawprint || { echo "Open your current Clawprint folder first."; exit 1; }
+  cd ..
+  test ! -e clawprint-0.7.0 || { echo "The new folder already exists. Check it before continuing."; exit 1; }
+  curl -fL https://github.com/mthole/clawprint-server/releases/download/v0.7.0/clawprint-0.7.0.tar.gz -o clawprint-0.7.0.tar.gz
+  echo '1ca2a7bdd3d4c74f85e565e3edec84a3ec5a921d5098f4adbac74fd1b6b17b90  clawprint-0.7.0.tar.gz' | sha256sum -c -
+  tar -xzf clawprint-0.7.0.tar.gz
+  ./clawprint-0.7.0/clawprint prepare
+)
 ```
 
-Open the app and confirm it reconnects. Use `./clawprint web` for the [browser dashboard](#web-dashboard). If you customized the old Compose file, review [the upgrade notes](ARCHITECTURE.md#persistence-and-updates) first.
+### 2. Switch between prints
+
+Wait for the printer and any drying cycles to finish. Close open editors. In the **same terminal and original folder**, run the following block. It stops monitoring briefly, saves the two volumes in a private archive, then starts the upgrade. The backup contains access credentials and images. Keep it local and protected.
+
+```sh
+(
+  set -eu
+  umask 077
+  new=../clawprint-0.7.0
+  test -f .env && test -x "$new/clawprint" && test ! -e "$new/.env" || { echo "Check the old and new folders."; exit 1; }
+  server=$(docker compose --env-file .env -f compose.yaml ps -q server)
+  test -n "$server" || { echo "The old server needs to be running."; exit 1; }
+  test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$server")" = clawprint
+  test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$server")" = "$(pwd -P)"
+  docker volume inspect clawprint_data clawprint_printer >/dev/null
+  "$new/clawprint" prepare
+  cp -p .env "$new/.env"
+  backup=$(mktemp -d ./before-0.7.0.XXXXXX)
+  ./clawprint stop
+  docker run --rm --network none --read-only --entrypoint tar \
+    -v clawprint_data:/data:ro -v clawprint_printer:/printer:ro \
+    clawprint-server:0.7.0 -C / -czf - data printer > "$backup/volumes.tar.gz"
+  tar -tzf "$backup/volumes.tar.gz" >/dev/null
+  echo "Backup verified in $backup"
+  cd "$new"
+  ./clawprint start
+  ./clawprint printers
+  ./clawprint doctor --camera
+)
+```
+
+### 3. Check the phone
+
+1. In **TestFlight → Clawprint**, tap **Update**. Open Clawprint on home Wi-Fi. Confirm the camera, original printer, AMS and balances. For a printer without video, check `./clawprint doctor` separately.
+2. If you use alerts, open **… → Settings → Notifications** and tap **Send Test Notification**. Check that Live Activities are enabled in iPhone Settings. The next print starts the Live Activity.
+3. Refresh any open dashboards. Existing Home Assistant connections keep the original printer. The [0.2 integration](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0) is optional for one printer.
+
+**Use the new directory from now on.** From the same terminal, run `cd ../clawprint-0.7.0`. Keep the previous folder and backup until everything checks out.
+
+**If a step fails**, stop at the first error. A camera-only failure can mean video is disabled. If the new server has started, **do not start the old version against migrated data**. See [recovery](ARCHITECTURE.md#restoring-a-pre-upgrade-backup) before changing inventory or starting a print.
 
 ## Troubleshooting
 
@@ -245,11 +292,11 @@ Pairings and inventory live in Docker volumes. **Deleting the volumes erases tha
 - [Understand the architecture, limitations and upgrade process](ARCHITECTURE.md)
 - [Explore the Swift printer library](https://github.com/mthole/BambuKit)
 
-The 0.6.0 installer supports one H2C per installation. The portable package has been tested with simulated H2C reports and video on Linux amd64 and arm64. Firmware and network setups vary. If you report a problem, include the failed step, host type, firmware and AMS count. Omit serial numbers, access codes, QR codes, camera images and full logs.
+The portable package has been tested with simulated H2C reports and video on Linux amd64 and arm64. Firmware and network setups vary. If you report a problem, include the failed step, host type, firmware and AMS count. Omit serial numbers, access codes, QR codes, camera images and full logs.
 
 ## Which Bambu printers work?
 
-The 0.7 preview accepts any Bambu Lab printer that publishes compatible local status reports. Start with `./clawprint doctor`. A working camera, a second nozzle and an AMS are all optional. You can mix models on one server.
+Clawprint Server 0.7 accepts any Bambu Lab printer that publishes compatible local status reports. Start with `./clawprint doctor`. A working camera, a second nozzle and an AMS are all optional. You can mix models on one server.
 
 | Printer family | What to try first | Camera connection from the server |
 | --- | --- | --- |
@@ -258,19 +305,9 @@ The 0.7 preview accepts any Bambu Lab printer that publishes compatible local st
 | A1, A1 mini, P1P, P1S | Check the single nozzle and bed. | Refreshing snapshots on TCP 6000 |
 | Other or newer models | Check reports first. Clawprint accepts a new serial prefix without a software update. | Tries TCP 322. Status works independently. |
 
-The table describes the [camera protocols](https://github.com/Doridian/OpenBambuAPI/blob/main/video.md) the preview tries. We tested single-nozzle and H-series reports together with simulated printers. Other physical models and firmware versions still need confirmation. Reported sensors determine which readings appear. A humidity level such as **3/5** is separate from a measured percentage. Automatic drying requires a supported dryer, measured humidity and explicit opt-in. Print controls, file access and usage estimates depend on [what the printer exposes](QUICKSTART.md#options-after-the-test).
+The table describes the [camera protocols](https://github.com/Doridian/OpenBambuAPI/blob/main/video.md) the server tries. We tested single-nozzle and H-series reports together with simulated printers. Other physical models and firmware versions still need confirmation. Reported sensors determine which readings appear. A humidity level such as **3/5** is separate from a measured percentage. Automatic drying requires a supported dryer, measured humidity and explicit opt-in. Print controls, file access and usage estimates depend on [what the printer exposes](QUICKSTART.md#options-after-the-test).
 
-## Test the multi-printer preview
-
-Use a separate **Linux test host** with Docker and a compatible printer, or read [the migration notes](ARCHITECTURE.md#moving-from-060) before using existing data. The preview changes where Clawprint stores print history. Build it locally from this branch.
-
-```sh
-git clone --branch feature/multiple-printers https://github.com/mthole/clawprint-server.git
-cd clawprint-server
-./clawprint build
-```
-
-On a fresh host, connect your first printer with `./clawprint setup`. Enter the [printer and server details](#2-start-the-server) when prompted. Run `./clawprint doctor` for reports, then `./clawprint doctor --camera` for an optional image check. Pair a browser with `./clawprint web` or an iPhone with `./clawprint pair`.
+## Add another printer
 
 **One printer? You’re done.** Clawprint opens the camera and job directly. **All printers** appears only when your device can see two or more machines.
 
@@ -281,7 +318,7 @@ On a fresh host, connect your first printer with `./clawprint setup`. Enter the 
 
 The server checks for a matching report before saving. The new printer starts in view-only mode and appears on the admin phone and its approved browsers. [See setup, sharing and revocation](QUICKSTART.md#add-a-second-printer) for other devices and roles.
 
-The browser dashboard comes with the server. iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Additional printers on those clients need matching preview builds. Hosted notifications for additional printers also need an updated relay.
+iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Use TestFlight build 8 or later and [Home Assistant integration 0.2](https://github.com/mthole/clawprint-homeassistant/releases/tag/v0.2.0) to follow additional printers. Each extra printer needs a grant. Notification choices stay personal.
 
 <details>
 <summary>Run the development checks</summary>
@@ -301,6 +338,8 @@ python3 Tests/Smoke/test_enrollment.py
 python3 Tests/Smoke/test_multiple.py
 python3 Tests/Smoke/test_models.py
 ```
+
+To build from source, clone [this repository](https://github.com/mthole/clawprint-server), switch to the desired tag and run `./clawprint build` on the target Linux host. Use a separate host or tag for development work. An existing local image with the release tag takes precedence over downloads.
 
 Run the Docker tests one at a time on a development machine with an available Docker subnet. They use loopback ports, a simulated printer and a local video pattern. They cover pairing, read-only access, editor confirmations and revocation, camera sharing, recovery and idle shutdown, FTPS accounting and a same-color replacement.
 
