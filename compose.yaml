@@ -51,29 +51,8 @@ services:
     volumes:
       - printer:/printer:ro
       - ./go2rtc.yaml:/config/go2rtc.yaml:ro
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        if [ -f /printer/original-off ]; then
-          sed '/^  printer:/d' /config/go2rtc.yaml > /tmp/clawprint.yaml
-        else
-          PRINTER_ACCESS_CODE="$$(cat /printer/code)"
-          export PRINTER_ACCESS_CODE
-          cp /config/go2rtc.yaml /tmp/clawprint.yaml
-        fi
-        if [ -f /printer/sources ]; then
-          while read -r key host; do
-            case "$$key" in *[!a-f0-9-]*|'') exit 1;; esac
-            case "$$host" in *[!0-9.]*|'') exit 1;; esac
-            [ -r "/printer/$$key.code" ] || continue
-            tag=$$(echo "$$key" | tr -d '-')
-            value=$$(cat "/printer/$$key.code")
-            case "$$value" in *[!a-zA-Z0-9]*|'') continue;; esac
-            export "CP_$$tag=$$value"
-            printf '  cp_%s: "rtspx://bblp:$${CP_%s}@%s:322/streaming/live/1"\n' "$$tag" "$$tag" "$$host" >> /tmp/clawprint.yaml
-          done < /printer/sources
-        fi
-        exec /usr/local/bin/go2rtc -config /tmp/clawprint.yaml
+      - ./packaging/camera.sh:/config/camera.sh:ro
+    entrypoint: ["/bin/sh", "/config/camera.sh"]
     # Third-party camera errors can include source URLs. Keep them out of logs.
     logging: {driver: "none"}
 volumes:

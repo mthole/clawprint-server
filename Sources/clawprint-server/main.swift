@@ -99,7 +99,7 @@ do {
 }
 await withTaskGroup(of: Void.self) { group in
     group.addTask { await registry.run() }
-    if let router = registry.router() {
+    if let responder = registry.responder() {
         group.addTask {
 
             // Hummingbird handles SIGTERM. When the API stops, for that or a failure, the whole
@@ -118,7 +118,7 @@ await withTaskGroup(of: Void.self) { group in
                     }
                     builder = .http1()
                 }
-                let app = Application(responder: router.buildResponder(), server: builder,
+                let app = Application(responder: responder, server: builder,
                     configuration: .init(address: .hostname("0.0.0.0", port: config.port)), logger: logger)
                 try await app.runService()
                 logger.notice("API stopped; exiting")

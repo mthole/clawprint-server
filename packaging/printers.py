@@ -1,4 +1,4 @@
-"""Local multi-printer administration. No network-facing management API."""
+"""Local multi-printer administration. Only the operator can designate setup owners."""
 import fcntl
 import hashlib
 import ipaddress
@@ -297,8 +297,16 @@ def change(catalog, args):
                 return "That access is already in place."
             p["grants"][client] = dict(nonce=uid(), edit=len(rest) > 1)
             return "Editing granted within printer policy." if len(rest) > 1 else "Read-only access granted."
-        require(client in p["grants"], "That client does not have an additional grant.")
-        del p["grants"][client]
+        # A setup-approved browser can also inherit read-only access. A
+        # per-printer revoke must close both paths immediately. An explicit
+        # subsequent grant can still open this printer for the same browser.
+        inherited = p.get("setupOwner") and rest[0].startswith(("web-", "editor-"))
+        if inherited:
+            excluded = set(p.get("excludedBrowsers", []))
+            excluded.add(client)
+            p["excludedBrowsers"] = sorted(excluded)
+        require(inherited or client in p["grants"], "That client does not have an additional grant.")
+        p["grants"].pop(client, None)
         return "Printer access revoked."
     if command == "rename" and len(rest) == 1:
         p["name"] = name_for(rest[0])
@@ -340,6 +348,20 @@ def operate(args):
             return show(catalog, full=args == ["list", "--full"])
         if args[:1] == ["choices"] and len(args) == 2:
             return choices(catalog, args[1])
+        if len(args) == 3 and args[0] == "admin" and args[2] in ("on", "off"):
+            client = args[1]
+            require(client == "proxy" or re.fullmatch("[a-f0-9]{12}", client),
+                    "Choose a paired phone ID or an installed shared login.")
+            key, _ = key_for_client(client, require_current=True)
+            folder = DATA / "setup"
+            folder.mkdir(mode=0o700, exist_ok=True)
+            owner = folder / ("owner-" + key)
+            if args[2] == "on":
+                if not owner.exists():
+                    atomic(owner, uid())
+                return print("This phone login can add printers and approve browser setup.")
+            owner.unlink(missing_ok=True)
+            return print("Printer setup disabled for this login and its browsers.")
         if args == ["add"]:
             result = add(catalog)
         elif args[:2] == ["add", "--for"] and len(args) == 3:

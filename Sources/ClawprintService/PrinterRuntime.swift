@@ -3,12 +3,17 @@ import Foundation
 import Hummingbird
 import Logging
 
-/// One installation, one HTTPS listener. The routing table is immutable for
-/// the life of the process. Operator grants are looked up on every request.
+import Synchronization
+
+/// One HTTPS listener. Replace the route table atomically after setup. Existing
+/// requests finish against their original runtimes and still recheck grants.
 public final class PrinterRegistry: Sendable {
     private let lease: WriterLease
     private let primary: PrinterRuntime
-    private let additional: [PrinterRuntime]
+    private let additional: Mutex<[PrinterRuntime]>
+    private let initial: [PrinterRuntime]
+    private let routes = Mutex<RouterResponder<BasicRequestContext>?>(nil)
+    private let additions = AsyncStream<PrinterRuntime>.makeStream()
     private let apiEnabled: Bool
     private let retention: [URL]
     private let retired: [@Sendable () async -> Void]
@@ -19,6 +24,8 @@ public final class PrinterRegistry: Sendable {
         let root = config.dataDirectory
         lease = try WriterLease(root)
         let layout = native ? try Installation.open(config) : nil
+        let keys = URL(fileURLWithPath: environment["PRINTER_ACCESS_CODE_FILE"] ?? "/printer/code").deletingLastPathComponent()
+        if let layout { try PrinterSetupService.recover(layout, keys: keys) }
         guard native || !FileManager.default.fileExists(atPath: root.appendingPathComponent("printers.json").path)
         else { throw Installation.Failure.identity }
         // The pre-migration copy and retired printers must age out stills
@@ -75,13 +82,47 @@ public final class PrinterRegistry: Sendable {
                 others.append(runtime)
             }
         }
-        additional = others
+        initial = others
+        additional = Mutex(others)
         retired = closures
+        if apiEnabled {
+            let setup = layout == nil ? nil : PrinterSetupService(config: config,
+                keys: keys,
+                server: environment["CLAWPRINT_HOST"], paired: paired, probe: { machine in
+                    try await PrinterConnection(config: machine, monitor: Monitor(), logger: logger).verifyPrinter()
+                }, prepare: { [weak self] installation, record in
+                    guard let self else { throw SetupFailure.changed }
+                    let runtime = try await PrinterRuntime(config: config, environment: environment,
+                        viewers: viewers, pairing: pairing, layout: installation, record: record, logger: logger,
+                        enrollment: self.primary.api.relay, sender: sender, devices: self.primary.api.store)
+                    return { [weak self] in self?.publish(runtime) }
+                })
+            self.management.withLock { $0 = setup }
+            publish(nil)
+        }
         logger.notice("Loaded \(others.count + (primary.enabled ? 1 : 0)) printer runtime(s).")
     }
 
-    public func router() -> Router<BasicRequestContext>? {
-        apiEnabled ? primary.api.router(companions: additional.map(\.api)) : nil
+    private let management = Mutex<PrinterSetupService?>(nil)
+
+    private func publish(_ runtime: PrinterRuntime?) {
+        let others = additional.withLock { all in
+            if let runtime { all.append(runtime) }
+            return all.map(\.api)
+        }
+        var api = primary.api
+        api.setup = management.withLock { $0 }
+        let next = api.router(companions: others).buildResponder()
+        routes.withLock { $0 = next }
+        if let runtime { additions.continuation.yield(runtime) }
+    }
+
+    public func responder() -> CallbackResponder<BasicRequestContext>? {
+        guard apiEnabled else { return nil }
+        return CallbackResponder { [self] request, context in
+            guard let current = routes.withLock({ $0 }) else { return Response(status: .serviceUnavailable) }
+            return try await current.respond(to: request, context: context)
+        }
     }
 
     public func run() async {
@@ -93,8 +134,20 @@ public final class PrinterRegistry: Sendable {
                 }
             }
             for release in retired { group.addTask { await release() } }
-            for runtime in [primary] + additional where runtime.enabled {
+            for runtime in [primary] + initial where runtime.enabled {
                 group.addTask { await runtime.run() }
+            }
+            for await runtime in additions.stream {
+                group.addTask { await runtime.run() }
+                if let scope = runtime.api.scope {
+                    let snapshots = scope.root.appendingPathComponent("printers/" + scope.id + "/snapshots")
+                    group.addTask {
+                        while !Task.isCancelled {
+                            Camera.prune(snapshots)
+                            try? await Task.sleep(for: .seconds(3600))
+                        }
+                    }
+                }
             }
         }
     }
@@ -134,7 +187,8 @@ struct PrinterRuntime: Sendable {
         var config = base
         let root = base.dataDirectory
         let legacy = record?.id == layout?.manifest.legacyPrinterID
-        let scope = record.map { PrinterScope(root: root, record: $0, legacy: legacy) }
+        let proxyKey = pairing == nil ? SetupAuthority.proxyKey(base.apiToken) : nil
+        let scope = record.map { PrinterScope(root: root, record: $0, legacy: legacy, proxyOwner: proxyKey) }
         self.enabled = record?.active ?? true
         self.logger = logger
         var credentialOK = true

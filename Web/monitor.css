@@ -407,7 +407,7 @@ dialog [role=alert]{color:var(--error);margin-top:10px;font-size:14px;overflow-w
   .printer-bottom:has(.printer-problem) .printer-more{align-self:flex-end}
 }
 
-/* A paired browser can ask the Linux owner to add or share a printer. */
+/* Setup and approval are independent of the printer control role. */
 .add-printer{font-size:14px;line-height:1.3;font-weight:620;color:var(--blue);min-height:42px;white-space:nowrap}
 .add-printer:hover{text-decoration:underline}
 #add-printer{margin-right:16px}
@@ -437,3 +437,24 @@ dialog [role=alert]{color:var(--error);margin-top:10px;font-size:14px;overflow-w
   #printer-setup .buttons{flex-direction:column-reverse;align-items:stretch}
   #printer-setup pre{font-size:13px}
 }
+
+#setup-instructions{margin-top:18px;padding-top:14px;border-top:1px solid var(--hairline)}
+#setup-instructions summary,#approval-renew{font-size:14px;font-weight:620;color:var(--blue);cursor:pointer}
+#setup-instructions[open] summary{margin-bottom:12px}
+#approval-renew{margin-top:12px;min-height:32px}
+.approval-code,.setup-machine{background:var(--soft);border-radius:14px;margin:18px 0;padding:17px}
+.approval-code{display:grid;text-align:center;gap:4px}
+.approval-code strong{font:700 clamp(23px,7vw,33px)/1.3 ui-monospace,monospace;letter-spacing:.06em}
+.approval-code span,.setup-machine span{font-size:14px;color:var(--muted)}
+.setup-machine{display:flex;gap:14px;align-items:center}
+.setup-machine svg{width:29px;height:29px;color:var(--blue)}
+.setup-machine strong,.setup-machine span{display:block;overflow-wrap:anywhere}
+#printer-fields label{display:block;margin:14px 0;font-weight:620;font-size:14px}
+#printer-fields input{display:block;font-size:16px;background:var(--card);border:1px solid var(--quiet);border-radius:10px;padding:11px 12px;width:100%;font-weight:450;margin-top:5px}
+#printer-form .fine{margin-top:14px}
+#printer-form .buttons{margin-top:16px}
+#printer-add{flex:1}
+#printer-form[aria-busy=true] #printer-add::before{content:"";width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
+@media(prefers-reduced-motion:no-preference){#printer-form[aria-busy=true] #printer-add::before{animation:checking .8s linear infinite}}
+@keyframes checking{to{transform:rotate(360deg)}}
+@media(max-width:470px){#printer-setup{padding:20px}#setup-instructions summary{font-size:13px}}

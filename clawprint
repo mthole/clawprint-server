@@ -20,6 +20,7 @@ Clawprint for Bambu Lab printers on Linux
   ./clawprint web --edit          Pair a browser for controls and inventory
   ./clawprint printers            List short IDs, access and camera preferences
   ./clawprint printers list --full  Include full IDs for camera URLs
+  ./clawprint printers admin PHONE on|off  Let a phone add printers and approve browsers
   ./clawprint printers connect CLIENT  Add or share a printer for one paired device
   ./clawprint printers add        Add another printer privately
   ./clawprint printers grant ID CLIENT [--edit]  Give this client access
@@ -177,6 +178,11 @@ printers() {
             else
                 operator printers list
             fi
+            return;;
+        admin)
+            [ "$#" -eq 3 ] || fail "Use ./clawprint printers admin PHONE on|off."
+            confirm "Change printer setup permission for ${2}? An owner can add printers and approve browsers."
+            operator printers "$@"
             return;;
         grant|revoke)
             if [ "${4:-}" = --edit ]; then

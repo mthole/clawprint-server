@@ -426,17 +426,25 @@ const route = new URLSearchParams(location.search);
 let selectedID = route.get('printer');
 let watchRoot = '/watch', selectedSummary, directoryKey, lastList;
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-// This guide cannot provision a printer. The Linux owner confirms the device
-// and enters the LAN code locally. Keep only public IDs while away in Terminal.
+// Only the current session may approve or submit. Keep input in the open
+// dialog, never in storage, page URLs, analytics, console output or history.
 const printerSetup = (() => {
-  const dialog=$('printer-setup');
+  const dialog=$('printer-setup'), form=$('printer-form');
   const actions=[$('add-printer'),$('add-mobile'),$('add-first'),$('add-access')];
-  let latest, pending;
+  let latest, pending, timer;
+  function clearCode() {
+    clearInterval(timer);
+    text('approval-code','');
+    text('approval-time','');
+  }
   function close() {
     pending=null;
     dialog.close();
+    clearCode();
+    form.reset();
     text('setup-command','');
     text('setup-message','');
+    issue('setup-error','');
     $('setup-links').replaceChildren();
   }
   function reset() {
@@ -444,37 +452,122 @@ const printerSetup = (() => {
     close();
     for (const button of actions) button.hidden=true;
   }
-  function update({setupClient,instance,printers},detail) {
-    // Never accept arbitrary shell text, arguments or a pairing token from a server.
+  function edit() {
+    $('printer-fields').hidden=false;
+    $('printer-review').hidden=$('printer-back').hidden=true;
+    text('setup-title','Add printer');
+    text('printer-add','Review printer');
+    issue('setup-error','');
+  }
+  function busy(value) {
+    form.setAttribute('aria-busy',String(value));
+    $('printer-add').disabled=$('printer-back').disabled=value;
+    if (value) text('printer-add','Checking printer…');
+  }
+  async function send(action,body,target) {
+    const r=await fetch('/watch/printers/setup/'+action,{
+      method:'POST',headers:{'Content-Type':'application/json','X-Clawprint-Setup':target.instance,
+        'X-Clawprint-Setup-Session':target.session},
+      body:JSON.stringify(body),cache:'no-store',credentials:'same-origin',redirect:'error',
+      signal:AbortSignal.timeout(50000)
+    });
+    const result=await r.json().catch(()=>({}));
+    if (pending!==target) return;
+    if (!r.ok) {
+      issue('setup-error',result.error || 'Setup access changed. Reopen Add printer.');
+      return;
+    }
+    return result;
+  }
+  async function requestCode() {
+    const target=pending;
+    if (!target || target.access!=='request') return;
+    clearCode();
+    issue('setup-error','');
+    $('approval-renew').hidden=true;
+    text('approval-time','Requesting a code…');
+    try {
+      const result=await send('request',{},target);
+      if (pending!==target || target.access!=='request') return;
+      if (!result || !/^[0-9]{8}$/.test(result.code)) throw new Error();
+      text('approval-code',result.code.slice(0,4)+' '+result.code.slice(4));
+      const end=Date.now()+300000;
+      function showTime() {
+        const seconds=Math.ceil((end-Date.now())/1000);
+        if (seconds<=0) {
+          clearCode();
+          text('approval-time','Code expired');
+          $('approval-renew').hidden=false;
+        } else text('approval-time','Expires in '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'));
+      }
+      showTime();
+      timer=setInterval(showTime,1000);
+    } catch {
+      if (pending!==target || target.access!=='request') return;
+      $('approval-renew').hidden=false;
+      text('approval-time','Couldn’t get a code. Try again.');
+    }
+  }
+  function show(access) {
+    pending.access=access;
+    busy(false);
+    edit();
+    form.reset();
+    clearCode();
+    text('setup-message','');
+    $('setup-approval').hidden=access!=='request';
+    form.hidden=access!=='approved';
+    $('setup-instructions').hidden=false;
+    $('setup-instructions').open=!access;
+    $('setup-success').hidden=true;
+    if (access==='request') {
+      text('setup-title','Approve this browser');
+      requestCode();
+    } else if (access==='approved' && dialog.open) $('printer-label').focus();
+  }
+  function update({setupClient,setupAccess,setupSession,instance,printers},detail) {
     if (typeof setupClient!=='string' || !/^(?:web|editor)-[a-f0-9]{12}$/.test(setupClient)
         || typeof instance!=='string' || !instance) return reset();
     if (pending && (pending.client!==setupClient || pending.instance!==instance)) close();
-    latest={client:setupClient,instance,ids:new Set(printers.map(p=>p.id))};
+    if (pending && pending.access===setupAccess && pending.session!==setupSession) close();
+    latest={client:setupClient,instance,access:setupAccess,session:setupSession,ids:new Set(printers.map(p=>p.id))};
     const count=printers.length;
     const single=count===1 && detail;
     $('add-first').hidden=count!==0;
-    $('add-printer').hidden=count===0 || count>=4 || (count>1 && detail);
+    $('add-printer').hidden=count===0 || (count>=4 && setupAccess!=='request') || (count>1 && detail);
     $('add-printer').classList.toggle('single-printer',single);
     $('add-mobile').hidden=$('add-access').hidden=!single;
     if (!pending) return;
-    const added=printers.filter(p=>!pending.ids.has(p.id));
+    if (pending.access!==setupAccess) {
+      // Approval can also unlock earlier machines added by the same owner.
+      // Keep the intended Add form open instead of claiming a new machine.
+      pending.ids=latest.ids;
+      pending.session=latest.session;
+      pending.key='[]';
+      show(setupAccess);
+    }
+    const added=printers.filter(p=>pending.id ? p.id===pending.id : !pending.ids.has(p.id));
     if (pending.waiting) {
       pending.waiting=false;
       text('setup-message','No new printers yet. This page will keep checking.');
     }
     const key=JSON.stringify(added.map(p=>[p.id,p.label]));
-    if (key!==pending.key) {
+    if (key!==pending.key && !pending.saving) {
       pending.key=key;
-      text('setup-title',added.length ? (added.length===1?'Printer added':'Printers added') : 'Add printer');
-      $('setup-instructions').hidden=!!added.length;
-      $('setup-success').hidden=!added.length;
+      if (!added.length) { show(setupAccess); return; }
+      clearCode();
+      form.reset();
+      text('setup-title',added.length===1?'Printer added':'Printers added');
+      form.hidden=$('setup-approval').hidden=$('setup-instructions').hidden=true;
+      $('setup-success').hidden=false;
       $('setup-links').replaceChildren(...added.map(p=>{
         const link=node('a','',`View ${p.label}`);
         link.href='/?printer='+p.id;
         return link;
       }));
       text('setup-message','');
-      if (dialog.open && added.length) $('setup-links').firstElementChild.focus();
+      issue('setup-error','');
+      if (dialog.open) $('setup-links').firstElementChild.focus();
     }
   }
   function resume() {
@@ -485,13 +578,67 @@ const printerSetup = (() => {
     $('access-dialog').close();
     pending={...latest,key:'[]'};
     $('setup-command').replaceChildren('./clawprint printers connect ',node('span','',pending.client));
-    text('setup-title','Add printer');
-    $('setup-instructions').hidden=false;
-    $('setup-success').hidden=true;
+    show(pending.access);
     dialog.showModal();
+    if (!form.hidden) $('printer-label').focus();
   };
   $('setup-close').onclick=close;
   dialog.oncancel=close;
+  $('approval-renew').onclick=requestCode;
+  $('printer-back').onclick=edit;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const target=pending;
+    if (!target || target.access!=='approved' || target.saving) return;
+    const value=id=>$('printer-'+id).value.trim();
+    const data={name:value('label'),host:value('ip'),serial:value('serial').toUpperCase(),code:value('code')};
+    const ip=data.host.split('.').map(Number);
+    if (!data.name) return issue('setup-error','Give the printer a name.');
+    if (ip.length!==4 || ip.join('.')!==data.host || ip.some(n=>!Number.isInteger(n) || n<0 || n>255) ||
+       !(ip[0]===10 || ip[0]===192 && ip[1]===168 || ip[0]===172 && ip[1]>=16 && ip[1]<=31 ||
+         ip[0]===100 && ip[1]>=64 && ip[1]<=127)) {
+      return issue('setup-error','Enter the printer’s private IPv4 address.');
+    }
+    issue('setup-error','');
+    if ($('printer-review').hidden || target.name!==data.name || target.host!==data.host) {
+      target.name=data.name;
+      target.host=data.host;
+      text('review-label',data.name);
+      text('review-ip',data.host);
+      text('setup-title','Add this printer?');
+      text('printer-add','Verify and add printer');
+      $('printer-fields').hidden=true;
+      $('printer-review').hidden=$('printer-back').hidden=false;
+      $('printer-back').focus();
+      return;
+    }
+    target.saving=true;
+    busy(true);
+    try {
+      const result=await send('add',data,target);
+      if (pending!==target) return;
+      if (result && idPattern.test(result.id)) {
+        target.id=result.id;
+        text('setup-message','Connected. Refreshing printers…');
+        form.hidden=true;
+        poll();
+      }
+    } catch {
+      if (pending===target) issue('setup-error','Couldn’t reach Clawprint. Check All printers before trying again.');
+    } finally {
+      if (pending===target) {
+        target.saving=false;
+        $('printer-code').value='';
+        busy(false);
+        if (!target.id) {
+          const reason=$('setup-error').textContent;
+          edit();
+          issue('setup-error',reason || 'Check the printer settings and try again.');
+          $('printer-code').focus();
+        }
+      }
+    }
+  };
   $('setup-copy').onclick=async()=>{
     const target=pending;
     try {
@@ -514,7 +661,13 @@ const printerSetup = (() => {
     pending.waiting=true;
     text('setup-message','Reconnecting to Clawprint…');
   }
-  return {update,reset,disconnected,resume};
+  function hide() {
+    if (!dialog.open) return;
+    dialog.close();
+    $('printer-code').value='';
+    if (pending && pending.access==='approved' && !pending.saving && !pending.id) edit();
+  }
+  return {update,reset,disconnected,resume,hide};
 })();
 function rank(p) {
   if (p.issue || ['PAUSE','FAILED'].includes(p.state)) return 0;
@@ -758,6 +911,7 @@ $('confirm').onclick = async () => {
   finally { $('confirm').disabled = false; }
 };
 function suspend() {
+  printerSetup.hide();
   clearTimeout(pollTimer);
   ++requestSequence;
   if (mode!=='off') stopPlayer();

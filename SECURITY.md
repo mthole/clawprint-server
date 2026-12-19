@@ -16,9 +16,13 @@
 
 ## Multiple printers in the preview
 
-All newly paired clients can see the original machine within their role. Access to each additional machine is opt-in for each credential. A read grant never authorizes edits or printer commands. Granting `--edit` to a phone or editor allows inventory changes and any controls enabled by policy. A shared proxy bearer represents one principal. Anyone who holds it shares its grants.
+New pairings can see the original machine within their role. Each additional printer has separate grants. A read grant permits viewing only. Granting `--edit` to a phone or editor allows inventory changes and any controls enabled by policy.
 
-**Add printer** shows the current phone or browser’s short ID, the same one listed by `./clawprint devices` or `./clawprint viewers`. The ID cannot authenticate a client. Before running `./clawprint printers connect`, check the ID on the intended device and review the terminal prompt. Only a server operator can add or share a printer. New access is read-only and existing grants are preserved. Enter the printer’s LAN code only in the server’s hidden prompt.
+Only the server operator can designate a [setup admin](QUICKSTART.md#add-a-second-printer). Use a trusted phone. A shared proxy bearer represents one login, so everyone who has it shares setup authority. An admin can send a printer’s LAN code to the private IPv4 address they enter on TCP 8883. Confirm the address on the physical printer first. Clawprint checks credentials and a matching status report before saving, but the MQTT connection does not authenticate the printer’s self-signed certificate. Keep this on a trusted network.
+
+A browser needs a signed-in session and an eight-digit challenge approved on the phone. Only approve the code displayed on your own trusted screen. This lets the browser add printers and view machines added by that admin for the lifetime of the login. Printer control and editing roles are separate. Sign out or revoke the browser when finished. Removing an admin also invalidates its browser approvals. Explicit grants can be revoked independently.
+
+The short ID shown by the guided setup path is public to that client and cannot authenticate it. Verify it against `./clawprint devices` or `./clawprint viewers` before authorizing a device. Enter a LAN code only on the paired HTTPS service, in the paired app or at the hidden server prompt. Protect the printer volume, which contains access codes for the service and camera process.
 
 Disabling a printer suspends access and monitoring. Removing it retires its identifier and grants and removes its installer-managed access code. Its historical records remain in the data volume. These actions send no physical stop command. Protect backups, including those made before migration. For a lost phone or browser, revoke its entire credential.
 

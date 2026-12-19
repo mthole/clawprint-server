@@ -46,6 +46,32 @@ def check(devices, mixed=False):
                 proc.terminate()
 
 
+def enrollment():
+    import test_enrollment as setup
+    phone, instance, printer = setup.start()
+    login = setup.editors.sign_in()
+    script = Path(__file__).with_name("browser.cjs")
+    with subprocess.Popen(["node", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            json.dump(dict(url=t.BASE, viewer=login["Cookie"], enroll=printer), proc.stdin)
+            proc.stdin.write("\n")
+            proc.stdin.flush()
+            for line in proc.stdout:
+                if line.startswith("APPROVE "):
+                    body = {"code": line.split()[1]}
+                    setup.web.fetch(twin.PHONE + "/setup/approve", {**phone, "X-Clawprint-Setup": instance}, 200, body)
+                    proc.stdin.write("APPROVED\n")
+                    proc.stdin.flush()
+                elif line.startswith("PASS"):
+                    print(line.strip(), flush=True)
+            assert proc.wait(timeout=90) == 0
+            assert len(twin.get(twin.PHONE, phone)["printers"]) == 2
+            assert not twin.deliveries("fixture") and not twin.deliveries("fixture-b")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Assertions required")
@@ -56,5 +82,9 @@ if __name__ == "__main__":
     else:
         try:
             check(twin.boot())
+        finally:
+            t.compose("down", "--volumes", "--timeout", "5")
+        try:
+            enrollment()
         finally:
             t.compose("down", "--volumes", "--timeout", "5")

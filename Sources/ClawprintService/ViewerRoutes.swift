@@ -72,6 +72,15 @@ extension HTTPAPI {
         }
         addReaderRoutes(router, viewers: viewers, scoped: false)
         guard scope != nil else { return }
+        if let setup = api.setup {
+            router.post("watch/printers/setup/:action") { request, context in
+                let token = Self.webToken(request)
+                guard api.isViewerTransport(request), Self.sameOrigin(request),
+                      let role = await viewers.role(token) else { return Response(status: .forbidden) }
+                return try await setup.respond(to: request, action: context.parameters.require("action"),
+                    client: viewers.principal(token, role: role), instance: viewers.instanceID)
+            }
+        }
         router.get("watch/printers") { request, _ in
             let token = Self.webToken(request)
             guard api.isViewerTransport(request), let role = await viewers.role(token) else {
@@ -215,7 +224,7 @@ extension HTTPAPI {
         }
     }
 
-    private func isViewerTransport(_ request: Request) -> Bool {
+    func isViewerTransport(_ request: Request) -> Bool {
         !behindProxy || request.headers[.init("X-Forwarded-Proto")!] == "https"
     }
 

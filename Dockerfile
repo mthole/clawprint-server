@@ -5,7 +5,7 @@ COPY Package.swift Package.resolved ./
 RUN swift package resolve --force-resolved-versions
 COPY Sources ./Sources
 COPY Tests/ClawprintServiceTests/ Tests/ClawprintServiceTests/
-RUN swift build -j 3 -c release --static-swift-stdlib --disable-automatic-resolution && \
+RUN swift --version && swift build -j 3 -c release --static-swift-stdlib --disable-automatic-resolution && \
     mkdir -p /out && bin="$(swift build -c release --show-bin-path)" && \
     cp "$bin/clawprint-server" /out/ && strip --strip-unneeded /out/clawprint-server && \
     cp -R "$bin/BambuKit_BambuKit.resources" /out/ && \

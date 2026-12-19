@@ -10,9 +10,9 @@ import Glibc
 final class WriterLease: Sendable {
     let handle: FileHandle
 
-    init(_ root: URL) throws {
+    init(_ root: URL, name: String = ".clawprint.writer") throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let url = root.appendingPathComponent(".clawprint.writer")
+        let url = root.appendingPathComponent(name)
         let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw Installation.Failure.storage }
         handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -35,6 +35,8 @@ struct PrinterRecord: Codable, Equatable, Sendable {
     var usage = false
     var cameraMode: String?
     var grants: [String: Grant] = [:]
+    var setupOwner: String?
+    var excludedBrowsers: Set<String>?
 
     struct Grant: Codable, Equatable, Sendable {
         var edit: Bool
@@ -66,6 +68,8 @@ struct PrinterManifest: Codable, Equatable, Sendable {
         for record in printers {
             guard PrinterRecord.validID(record.id), ids.insert(record.id).inserted,
                   PrinterRecord.validID(record.generation), Pairing.valid(record.serialDigest),
+                  record.setupOwner.map(Pairing.valid) ?? true,
+                  record.excludedBrowsers?.allSatisfy(Pairing.valid) ?? true,
                   record.grants.allSatisfy({ Pairing.valid($0.key) && PrinterRecord.validID($0.value.nonce) }),
                   !record.removed || (!record.enabled && record.grants.isEmpty),
                   record.cameraMode.map({ CameraMode(rawValue: $0) != nil }) ?? true

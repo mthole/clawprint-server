@@ -61,11 +61,15 @@ struct PrinterList: Encodable {
     let instance: String
     let printers: [PrinterSummary]
     let setupClient: String?
+    let setupAccess: PrinterSetupService.Access?
+    let setupSession: String?
     var renewNotifications: Bool?
 
     init(_ apis: [HTTPAPI], for principal: PrinterPrincipal, instance: String, home: Bool = false) async {
         self.instance = instance
         setupClient = home ? nil : principal.setupClient
+        setupAccess = home ? nil : apis.first?.setup?.access(principal)
+        setupSession = home ? nil : apis.first?.setup?.session(principal)
         var visible = [PrinterSummary]()
         for api in apis {
             guard let permit = api.scope?.permit(principal) else { continue }
@@ -112,6 +116,15 @@ extension HTTPAPI {
         let api = self
         let instance = viewers?.instanceID ?? ""
         let catalog = router.group("v2/printers").add(middleware: BearerAuth(token: apiToken, pairing: pairing))
+        if let setup = api.setup {
+            catalog.post("setup/:action") { request, context in
+                guard api.isViewerTransport(request), request.headers[.origin] == nil else {
+                    return Response(status: .forbidden)
+                }
+                return try await setup.respond(to: request, action: context.parameters.require("action"),
+                                               client: api.phone(request), instance: instance)
+            }
+        }
         catalog.get("") { request, _ in
             let principal = api.phone(request)
             let token = String((request.headers[.authorization] ?? "").dropFirst(7))

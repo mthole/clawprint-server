@@ -12,6 +12,7 @@ import NIOCore
 /// headers and the HLS playlist's relative links keep the key in the path.
 public struct HTTPAPI: Sendable {
     var scope: PrinterScope?
+    var setup: PrinterSetupService?
     var guardedSend: (@Sendable (PrinterCommand, @escaping @Sendable () -> Bool) async throws -> Void)?
     public var apiToken: String
     public var pairing: Pairing?

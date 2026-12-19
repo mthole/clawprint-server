@@ -13,7 +13,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-FILES = ("clawprint", "compose.yaml", "go2rtc.yaml", "QUICKSTART.md", "LICENSE",
+FILES = ("clawprint", "compose.yaml", "go2rtc.yaml", "packaging/camera.sh", "QUICKSTART.md", "LICENSE",
          "NOTICE.md", "SECURITY.md", "ARCHITECTURE.md", "scripts/studio.py")
 VERSION = re.search(r"^version=([0-9.]+(?:-dev)?)$", (ROOT / "clawprint").read_text(), re.M)[1]
 NAME = f"clawprint-{VERSION}"

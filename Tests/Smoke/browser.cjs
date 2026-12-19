@@ -8,7 +8,7 @@ const lines=input[Symbol.asyncIterator]();
 const path=require('node:path');
 
 async function run() {
-  const {url,a,b,editor,viewer,editorID,viewerID,mixed}=JSON.parse((await lines.next()).value);
+  const {url,a,b,editor,viewer,editorID,viewerID,mixed,enroll}=JSON.parse((await lines.next()).value);
   assert(/^https:\/\/127\.0\.0\.1:\d+$/.test(url));
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
   const errors=[];
@@ -39,6 +39,53 @@ async function run() {
     }
   }
   try{
+    if (enroll) {
+      const context=await session(viewer), page=await context.newPage();
+      await page.goto(url+'/');
+      await page.locator('#add-printer').click();
+      await page.waitForFunction(()=>/^\d{4} \d{4}$/.test(document.getElementById('approval-code').textContent));
+      assert(await page.locator('#printer-form').isHidden());
+      // Pass the ephemeral fixture challenge directly to the simulated phone.
+      process.stdout.write('APPROVE '+(await page.locator('#approval-code').textContent()).replace(' ','')+'\n');
+      assert.equal((await lines.next()).value,'APPROVED');
+      await page.waitForSelector('#printer-label');
+      for (const width of [1280,320,390]) await checkSize(page,width,'enroll');
+      await page.locator('#printer-label').fill(enroll.name);
+      await page.locator('#printer-ip').fill('127.0.0.1');
+      await page.locator('#printer-serial').fill(enroll.serial);
+      await page.locator('#printer-code').fill(enroll.code);
+      await page.locator('#printer-add').click();
+      await page.waitForSelector('#setup-error');
+      await page.locator('#printer-ip').fill(enroll.host);
+      await page.locator('#printer-add').click();
+      await page.waitForSelector('#printer-review');
+      await checkSize(page,320,'review');
+      await page.locator('#printer-back').click();
+      await page.locator('#printer-serial').fill('EXAMPLEH2C00001');
+      await page.locator('#printer-add').click();
+      await page.locator('#printer-add').click();
+      await page.waitForSelector('#setup-error');
+      assert(!await page.locator('#printer-code').inputValue());
+      await page.locator('#printer-serial').fill(enroll.serial);
+      await page.locator('#printer-code').fill(enroll.code);
+      await page.locator('#printer-add').click();
+      await page.locator('#printer-add').click();
+      await page.waitForSelector('#setup-links a');
+      assert(!await page.locator('#printer-code').inputValue());
+      assert(!page.url().includes(enroll.code));
+      assert(!await page.evaluate(v=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(v)),enroll.code));
+      await page.locator('#setup-links a').click();
+      await page.waitForSelector('#feed');
+      assert(await page.locator('#commands').isHidden());
+      await page.goto(url+'/?all');
+      await page.waitForSelector('#add-printer');
+      await page.locator('#add-printer').click();
+      await page.waitForSelector('#printer-label');
+      assert(await page.locator('#setup-approval').isHidden());
+      assert.deepEqual(errors,[]);
+      console.log('PASS • approved dashboard adds a printer, stays read-only and remembers approval on reload');
+      return;
+    }
     const context=await session(editor), list=await context.newPage();
     await list.goto(url);
     await list.waitForSelector('.printer-tile:nth-child(2)');
@@ -153,6 +200,7 @@ async function run() {
     await list.locator('#setup-close').click();
     assert(await list.locator('#add-mobile span').isVisible());
     await list.locator('#add-mobile').click();
+    if (!await list.locator('#setup-check').isVisible()) await list.locator('#setup-instructions summary').click();
     await list.route('**/watch/printers/'+a+'/status', async route=>{
       const response=await route.fetch(), report=await response.json();
       await route.fulfill({response,json:{...report,fresh:false,online:true}});
@@ -200,6 +248,7 @@ async function run() {
     for(const width of [1280,320,390]) await checkSize(page,width,'empty');
     await page.locator('#add-first').click();
     assert.equal(await page.locator('#setup-command').textContent(),'./clawprint printers connect '+viewerID);
+    if (!await page.locator('#setup-check').isVisible()) await page.locator('#setup-instructions summary').click();
     for(const width of [1280,320,390]){
       await checkSize(page,width,'setup');
       assert(await page.locator('#setup-command span').evaluate(e=>e.offsetHeight<=parseFloat(getComputedStyle(e).lineHeight)+1));

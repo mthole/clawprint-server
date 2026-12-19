@@ -143,18 +143,44 @@
         <h2 id="setup-title" aria-live="polite">Add printer</h2>
         <button class="tool" id="setup-close" aria-label="Close printer setup"><svg aria-hidden="true"><use href="#close"/></svg></button>
       </div>
-      <div id="setup-instructions">
-        <p>Run this command in the Clawprint folder on your Linux server, or send it to the server owner.</p>
+      <div id="setup-approval" hidden>
+        <p>On your iPhone, open <strong>Add printer</strong> in Clawprint, then tap <strong>Approve browser</strong> and enter this code.</p>
+        <div class="approval-code" aria-live="polite">
+          <strong id="approval-code"></strong>
+          <span id="approval-time"></span>
+        </div>
+        <p class="fine">Approval lets this browser add printers and view the ones added by that login. It lasts until you sign out or this session expires.</p>
+        <button id="approval-renew" type="button" hidden>Get a new code</button>
+      </div>
+      <form id="printer-form" hidden autocomplete="off">
+        <div id="printer-fields">
+          <p>Use the printer’s network settings and device information.</p>
+          <label>Printer name<input id="printer-label" placeholder="Workshop" required maxlength="40" autocomplete="off"></label>
+          <label>IP address<input id="printer-ip" placeholder="192.168.1.42" required maxlength="15" autocapitalize="off" spellcheck="false" autocomplete="off" inputmode="decimal"></label>
+          <label>Serial number<input id="printer-serial" placeholder="Printer serial" required pattern="[A-Za-z0-9]{8,32}" minlength="8" maxlength="32" autocapitalize="characters" spellcheck="false" autocomplete="off"></label>
+          <label>LAN access code<input id="printer-code" type="password" required pattern="[A-Za-z0-9]{8,32}" minlength="8" maxlength="32" placeholder="Access code" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        </div>
+        <div id="printer-review" hidden>
+          <div class="setup-machine"><svg aria-hidden="true"><use href="#printer"/></svg><div><strong id="review-label"></strong><span id="review-ip"></span></div></div>
+          <p>Clawprint will try the LAN code at this address. The approving login and its trusted browsers will see this printer.</p>
+        </div>
+        <p class="fine">View only to start. Controls, filament deductions and notifications stay off.</p>
+        <div class="buttons">
+          <button type="button" class="quiet" id="printer-back" hidden>Back</button>
+          <button type="submit" id="printer-add">Review printer</button>
+        </div>
+      </form>
+      <details id="setup-instructions">
+        <summary>Connect through the server owner</summary>
+        <p>Run this command on the server to share an existing printer or add one for this browser.</p>
         <pre><code id="setup-command"></code></pre>
-        <p><strong>New printer</strong> · Press Return and follow the prompts. Enter the LAN code only on the server.</p>
-        <p><strong>Already connected</strong> · Enter the printer ID from the list to share it with this browser.</p>
-        <p class="fine">New access is view only. This page checks automatically.</p>
         <div class="buttons">
           <button class="quiet" id="setup-check">Check again</button>
           <button id="setup-copy">Copy command</button>
         </div>
-        <p role="status" id="setup-message"></p>
-      </div>
+      </details>
+      <p role="status" id="setup-message"></p>
+      <p role="alert" id="setup-error" hidden></p>
       <div id="setup-success" hidden>
         <p>You can now view the printer from this browser.</p>
         <div id="setup-links"></div>

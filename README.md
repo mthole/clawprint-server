@@ -270,7 +270,12 @@ On a fresh host, connect your first printer with `./clawprint setup`. Enter the 
 
 **One printer? You’re done.** Clawprint opens the camera and job directly. **All printers** appears only when your device can see two or more machines.
 
-To [add or share a printer](QUICKSTART.md#add-a-second-printer), choose **Add printer** in the browser or the iPhone’s **…** menu. Run the command it shows on the server. You can connect another printer or share one already on the server with this device.
+**To add another printer**, first designate a trusted iPhone once. Run `./clawprint devices` on the server, match the phone’s ID in **… → Add printer**, then run `./clawprint printers admin PHONE_ID on`. A shared proxy installation can use `proxy` for the whole login.
+
+- **On iPhone**, open **… → Add printer**. Enter a name, private IPv4 address, serial number and LAN access code. Confirm the address.
+- **On the web**, choose **Add printer**. On the iPhone, choose **Add printer → Approve browser** and enter the eight digits shown on the dashboard. The form opens in that browser. Approval lasts for the current browser login.
+
+The server checks for a matching report before saving. The new printer starts in view-only mode and appears on the admin phone and its approved browsers. [See setup, sharing and revocation](QUICKSTART.md#add-a-second-printer) for other devices and roles.
 
 The browser dashboard comes with the server. iPhone builds through build 7 and the 0.1 Home Assistant integration keep using the original printer. Additional printers on those clients need matching preview builds. Hosted notifications for additional printers also need an updated relay.
 
@@ -288,6 +293,7 @@ python3 Tests/Smoke/test_viewers.py
 python3 Tests/Smoke/test_editors.py
 python3 Tests/Smoke/test_camera_modes.py
 python3 Tests/Smoke/test_accounting.py
+python3 Tests/Smoke/test_enrollment.py
 python3 Tests/Smoke/test_multiple.py
 python3 Tests/Smoke/test_models.py
 ```

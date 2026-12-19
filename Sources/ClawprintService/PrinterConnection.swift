@@ -98,7 +98,13 @@ public actor PrinterConnection {
     /// The publish listener isn't Sendable; it is only ever iterated by one task.
     private struct ListenerBox: @unchecked Sendable { let listener: MQTTPublishListener }
 
-    private func session() async throws {
+    /// A single authenticated report before enrollment. This connection has
+    /// no event consumers, persistence, retries, camera or command interface.
+    func verifyPrinter() async throws {
+        try await session(probe: true)
+    }
+
+    private func session(probe: Bool = false) async throws {
         var tls = TLSConfiguration.makeClientConfiguration()
         tls.certificateVerification = .none
         let client = MQTTClient(
@@ -109,9 +115,9 @@ public actor PrinterConnection {
             logger: logger,
             configuration: .init(
                 keepAliveInterval: .seconds(30),
-                connectTimeout: .seconds(10),
+                connectTimeout: .seconds(probe ? 5 : 10),
                 // Without this, a broker that never answers CONNECT or SUBSCRIBE hangs forever.
-                timeout: .seconds(15),
+                timeout: .seconds(probe ? 6 : 15),
                 userName: "bblp",
                 password: config.accessCode,
                 useSSL: true,
@@ -146,6 +152,7 @@ public actor PrinterConnection {
                 for await result in box.listener {
                     let message = try result.get()
                     try await self.process(topic: message.topicName, payload: Data(message.payload.readableBytesView), client: client)
+                    if probe, await monitor.ready { return }
                     if !reported, let s = await monitor.snapshot {
                         reported = true
                         let layer = s.layer.map { l in "layer \(l)/\(s.totalLayers ?? 0)" } ?? "no layer"
@@ -157,6 +164,10 @@ public actor PrinterConnection {
             group.addTask { [weak self] in
                 // Ask for a whole report every `every`, and sooner when reports stop; if a
                 // minute and a half passes with none, the connection is open but dead.
+                if probe {
+                    try await Task.sleep(for: .seconds(14))
+                    throw PrinterSilent()
+                }
                 var lastPushAll = Date()
                 while true {
                     try await Task.sleep(for: .seconds(10))

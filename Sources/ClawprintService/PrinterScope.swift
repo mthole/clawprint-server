@@ -6,6 +6,7 @@ struct PrinterScope: Sendable {
     let root: URL
     let record: PrinterRecord
     let legacy: Bool
+    var proxyOwner: String?
 
     var id: String { record.id }
     var prefix: String { "v2/printers/" + id }
@@ -17,10 +18,12 @@ struct PrinterScope: Sendable {
         let matches = catalog.printers.filter { $0.id == id }
         guard matches.count == 1, var value = matches.first else { return nil }
         // The only mutable part of a live record is its access list.
-        let grants = value.grants
+        let grants = value.grants, excluded = value.excludedBrowsers
+        value.excludedBrowsers = record.excludedBrowsers
         value.grants = record.grants
         guard value == record else { return nil }
         value.grants = grants
+        value.excludedBrowsers = excluded
         return value
     }
 
@@ -39,9 +42,16 @@ struct PrinterScope: Sendable {
         let grant: PrinterRecord.Grant
         if legacy {
             grant = .init(edit: true, nonce: record.generation)
-        } else {
-            guard let saved = live.grants[principal.key], PrinterRecord.validID(saved.nonce) else { return nil }
+        } else if let saved = live.grants[principal.key], PrinterRecord.validID(saved.nonce) {
             grant = saved
+        } else {
+            // Only the owner's printers created via setup. A linked browser
+            // inherits viewing alone, even if its separate login is an editor.
+            guard principal.isBrowser, live.excludedBrowsers?.contains(principal.key) != true,
+                  let key = live.setupOwner,
+                  let link = SetupAuthority(root: root, proxyOwner: proxyOwner).identity(principal), link.key == key,
+                  let saved = live.grants[key], PrinterRecord.validID(saved.nonce) else { return nil }
+            grant = .init(edit: false, nonce: saved.nonce)
         }
         let key = Pairing.digest([id, record.generation, principal.key, grant.nonce].joined(separator: "/"))
         return PrinterPermit(scope: self, principal: principal, key: key, edit: grant.edit && principal.canEdit)
@@ -54,6 +64,7 @@ struct PrinterPrincipal: Sendable {
     let key: String
     let canEdit: Bool
     let isPhone: Bool
+    let isBrowser: Bool
     /// The same non-secret, abbreviated ID the owner sees in devices or viewers.
     /// Only local operator commands can grant access with it.
     let setupClient: String?
@@ -69,6 +80,7 @@ struct PrinterPrincipal: Sendable {
         }
         self.canEdit = canEdit
         self.isPhone = kind == "device" || kind == "proxy"
+        self.isBrowser = kind == "web" || kind == "editor"
         self.valid = valid
     }
 }

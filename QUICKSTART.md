@@ -77,14 +77,15 @@ The preview supports up to four compatible Bambu Lab printers, including mixed m
 
 ### From the app or dashboard
 
-1. On a new installation, [connect the first printer](#install), then pair your phone or browser. If the server is already running, skip setup and pair directly. Each pairing can see the original printer while it is enabled.
-2. Choose **Add printer**. On the iPhone, open **…**. In a desktop browser, look in the top bar. On a narrow screen, use the footer or the access button. If there are no visible printers, choose **Add printer** on the empty screen. With multiple printers, use **+** on **All printers**.
-3. In the Clawprint folder on Linux, run the command shown on that device. It looks like `./clawprint printers connect a2c7c6f59a48`. Check that the terminal shows the correct device ID. The server owner must confirm access.
-4. Choose one of the following paths.
-   - **New printer** — Press Return, then enter its private IPv4 address, serial number and display name. Confirm and enter the LAN code at the hidden prompt. Clawprint checks the printer’s status report and briefly reconnects monitoring. Printing continues.
-   - **Existing printer** — Enter its listed ID. Confirm to share it without a restart. If it is disabled, first follow the enable instruction in the terminal.
+1. [Install the server](#install) and connect its first printer. On an existing installation, keep your current pairing. Use the 0.7 preview with the matching app. The original printer is visible to every paired client within its role.
+2. **Choose a setup admin once.** Open **… → Add printer** on the paired iPhone. Match the ID shown there with `./clawprint devices` on the server. Run `./clawprint printers admin PHONE_ID on`, replacing `PHONE_ID` with that ID. The phone can now add printers directly and approve browsers. On an advanced installation with a shared bearer, `proxy` designates everyone who uses that login.
+3. **On iPhone**, choose **… → Add printer**. **On the web**, choose **Add printer** in the top bar or the footer on narrow screens. On first use, open **Add printer → Approve browser** on the admin phone and enter the eight digits from your own browser. Confirm on the phone. The code expires in five minutes. The approval lasts until browser sign-out, revocation or session expiry.
+4. Enter a display name, the printer’s private IPv4 address, its serial number and LAN access code. Look in the printer’s network settings and device information. Confirm the address before sending the code. Clawprint checks for a matching status report, then opens the printer for viewing. On failure, recheck the details and re-enter the code. A duplicate serial or IP address is rejected.
+5. Check the camera and AMS against the intended machine. Existing printers keep reporting during setup. Video can reconnect briefly when the camera list changes.
 
-The new connection is view only. Existing permissions stay in place. Only the selected device receives access. Leave the guide open to see the new printer, then check its name, video and AMS against the physical machine. If you have the 0.6.0 server or iPhone build 7, the guided flow needs the matching preview versions.
+The admin login and its approved browsers can view printers added through that login. Existing controls and Home Assistant permissions stay separate. New printers start with controls, automatic deductions, drying and alerts off. If more than one machine is visible, use **All printers → +**. If none are visible, use **Add printer** on the empty screen.
+
+**Manage access.** Use `./clawprint printers admin PHONE_ID off` to remove setup authority and the linked browser approvals. Direct grants stay in place. Use `./clawprint viewers revoke VIEWER_ID` to sign out one browser. To share an existing printer or to connect without making a phone an admin, choose **Connect through the server owner** in the browser or follow the non-admin iPhone guide. Match the device ID on the screen before running `./clawprint printers connect CLIENT` and confirm the selection in the terminal.
 
 ### From the terminal
 
