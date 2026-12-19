@@ -49,6 +49,7 @@ struct ViewerStatus: Encodable {
         let stage: String?
         let issue: String?
         let percent: Int?
+        let firstLayerChecked: Bool
         let layer: Int?
         let totalLayers: Int?
         let minutes: Int?
@@ -133,7 +134,7 @@ struct ViewerStatus: Encodable {
             ?? p.hms.first(where: { $0.severity == .serious || $0.severity == .fatal }).map { $0.text ?? "Check \($0.module)" }
         printer = Print(state: idle ? "IDLE" : p.gcodeState.raw, job: idle ? nil : p.jobName,
             stage: p.isPrinting ? p.stage?.name : nil, issue: idle ? nil : warning,
-            percent: idle ? nil : p.percent, layer: idle ? nil : p.layer, totalLayers: idle ? nil : p.totalLayers,
+            percent: idle ? nil : p.percent, firstLayerChecked: report.firstLayerChecked, layer: idle ? nil : p.layer, totalLayers: idle ? nil : p.totalLayers,
             minutes: p.isPrinting ? p.remainingMinutes : nil,
             left: p.extruders.first(where: { $0.id == 1 })?.temperature,
             right: p.extruders.first(where: { $0.id == 0 })?.temperature, bed: p.bed, chamber: p.chamber,

@@ -410,8 +410,6 @@ dialog [role=alert]{color:var(--error);margin-top:10px;font-size:14px;overflow-w
 /* Setup and approval are independent of the printer control role. */
 .add-printer{font-size:14px;line-height:1.3;font-weight:620;color:var(--blue);min-height:42px;white-space:nowrap}
 .add-printer:hover{text-decoration:underline}
-#add-printer{margin-right:16px}
-#add-mobile{display:none}
 #add-first,#setup-links a{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 18px;border-radius:12px;background:#242648;color:white;font-weight:650;text-decoration:none;margin-top:20px}
 #add-first:hover,#setup-links a:hover,#setup-copy:hover{background:#393c64}
 #printer-setup{max-width:min(504px,calc(100% - 28px))}
@@ -423,16 +421,6 @@ dialog [role=alert]{color:var(--error);margin-top:10px;font-size:14px;overflow-w
 #printer-setup p+p,#setup-message:not(:empty){margin-top:12px}
 #setup-message{font-size:13px;color:var(--blue)}
 #setup-links a{overflow-wrap:anywhere;text-align:center;width:100%}
-#add-access{margin-top:8px}
-@media(max-width:880px){
-  #add-printer.single-printer{display:none}
-  #add-mobile{display:inline-flex}
-  footer:has(#add-mobile:not([hidden]))>span:last-child{display:none}
-}
-@media(max-width:580px){
-  #add-printer{margin-right:0;width:36px}
-  #add-printer span{display:none}
-}
 @media(max-width:360px){
   #printer-setup .buttons{flex-direction:column-reverse;align-items:stretch}
   #printer-setup pre{font-size:13px}
@@ -458,3 +446,34 @@ dialog [role=alert]{color:var(--error);margin-top:10px;font-size:14px;overflow-w
 @media(prefers-reduced-motion:no-preference){#printer-form[aria-busy=true] #printer-add::before{animation:checking .8s linear infinite}}
 @keyframes checking{to{transform:rotate(360deg)}}
 @media(max-width:470px){#printer-setup{padding:20px}#setup-instructions summary{font-size:13px}}
+
+/* One server login, one shared personality per visible printer. */
+#settings-dialog{width:min(440px,calc(100% - 28px));padding:22px}
+#settings-title{margin:0}
+#settings-dialog .section-line{margin:-7px -9px 10px 0}
+#settings-dialog h3{font-size:13px;line-height:1.4;margin:0 0 10px;color:var(--muted);overflow-wrap:anywhere;font-weight:590}
+#settings-dialog section{margin:16px 0}
+.connection-info,.setting-row,#personality-preview summary,.pack-pose,#personality-note{display:flex;gap:12px;align-items:center}
+.connection-info,#personality-preview summary,.pack-pose{overflow-wrap:anywhere}
+.connection-info,#personality-preview{background:var(--soft);border-radius:14px}
+.connection-info,#personality-preview summary{padding:13px 14px}
+.connection-info:has(+#add-printer:not([hidden])){border-radius:14px 14px 0 0}
+.connection-info svg{width:26px;height:26px;color:var(--blue)}
+#settings-scope,#personality-preview .fine{font-size:13px;line-height:1.4;margin:3px 0 0}
+.setting-row{width:100%;min-height:48px;justify-content:flex-start;font-size:15px;font-weight:580;padding:0 14px}
+#add-printer{color:var(--blue);background:var(--soft);border-radius:0 0 14px 14px;border-top:1px solid var(--hairline)}
+#add-printer svg:last-child,#personality-preview summary>svg{width:16px;margin-left:auto;opacity:.8}
+#leave{color:var(--error);border-radius:12px}
+#leave:hover{background:var(--error-bg)}
+#personality-preview summary{list-style:none;font-size:13px;color:var(--muted);cursor:pointer}
+#personality-preview summary::-webkit-details-marker{display:none}
+#personality-preview[open] summary>svg{transform:rotate(90deg)}
+#personality-name{display:block;font-size:16px;color:var(--text)}
+#personality-preview .fine{padding:6px 14px 14px}
+.pack-pose{border-top:1px solid var(--hairline);font-size:14px;padding:10px 0;margin:0 14px;white-space:pre-wrap}
+.pack-pose small{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
+.pack-avatar{display:grid;place-items:center;border-radius:50%;background:var(--card);flex:none;font-weight:700;font-size:18px;color:var(--text);width:44px;height:44px}
+#personality-note{border-top:1px solid var(--hairline);padding-top:12px;margin-top:14px;font-size:14px;line-height:1.4;font-weight:540;overflow-wrap:anywhere}
+#personality-note .pack-avatar{background:var(--soft)}
+#personality-note .tool{flex:none;color:var(--muted);margin-left:auto}
+@media(max-width:400px){#settings-dialog{padding:16px}#personality-note{gap:8px}}

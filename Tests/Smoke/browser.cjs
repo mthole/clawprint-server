@@ -42,6 +42,49 @@ async function run() {
     if (enroll) {
       const context=await session(viewer), page=await context.newPage();
       await page.goto(url+'/');
+      await page.waitForSelector('#feed');
+      assert(await page.locator('#add-printer').isHidden());
+      await page.locator('#settings').click();
+      await page.locator('#personality-preview summary').click();
+      await page.waitForSelector('#pack-moments canvas');
+      assert.equal(await page.locator('#personality-name').textContent(),'Studio');
+      assert.equal(await page.locator('#pack-moments .pack-pose').count(),4);
+      assert.equal(await page.locator('#pack-moments img').count(),0);
+      assert.match(await page.locator('#pack-moments').textContent(),/<img/);
+      assert(await page.locator('#personality-note').isHidden());
+      for(const width of [1280,320,390]) await checkSize(page,width,'settings');
+      await page.locator('#leave').click();
+      await page.locator('#stay').click();
+      // Exercise the same page during a layer check, a dismissal, a printer
+      // issue, and a completed job. Only the fixture's status is substituted.
+      let phase='first';
+      const statusURL='**/watch/printers/*/status';
+      await page.route(statusURL,async route=>{
+        const snapshot=phase;
+        const response=await route.fetch();
+        const json=await response.json();
+        Object.assign(json,{fresh:true,online:true,alerts:[],camera:false});
+        Object.assign(json.printer,{layer:2,firstLayerChecked:true,
+          state:snapshot==='first'?'RUNNING':'FINISH',issue:snapshot==='issue'?'Check the printer':null});
+        await route.fulfill({response,json});
+      });
+      await page.waitForSelector('#personality-note');
+      assert.equal(await page.locator('#pack-message').innerText(),'First layer done.');
+      assert.equal(await page.locator('#note-art canvas').count(),1);
+      await checkSize(page,320,'layer-note');
+      await page.locator('#hide-note').click();
+      await page.waitForResponse(r=>r.url().endsWith('/status'));
+      assert(await page.locator('#personality-note').isHidden());
+      phase='issue';
+      await page.waitForFunction(()=>document.getElementById('notice').textContent==='Check the printer');
+      assert(await page.locator('#personality-note').isHidden());
+      phase='done';
+      await page.waitForSelector('#personality-note');
+      assert.equal(await page.locator('#pack-message').innerText(),'<img src=test> All done.');
+      assert.equal(await page.locator('#pack-message img').count(),0);
+      await page.unroute(statusURL);
+      console.log('PASS • a checked layer shows a dismissible note, warnings take priority and completion uses plain text');
+      await page.locator('#settings').click();
       await page.locator('#add-printer').click();
       await page.waitForFunction(()=>/^\d{4} \d{4}$/.test(document.getElementById('approval-code').textContent));
       assert(await page.locator('#printer-form').isHidden());
@@ -78,7 +121,7 @@ async function run() {
       await page.waitForSelector('#feed');
       assert(await page.locator('#commands').isHidden());
       await page.goto(url+'/?all');
-      await page.waitForSelector('#add-printer');
+      await page.locator('#settings').click();
       await page.locator('#add-printer').click();
       await page.waitForSelector('#printer-label');
       assert(await page.locator('#setup-approval').isHidden());
@@ -89,7 +132,11 @@ async function run() {
     const context=await session(editor), list=await context.newPage();
     await list.goto(url);
     await list.waitForSelector('.printer-tile:nth-child(2)');
+    assert(await list.locator('#add-printer').isHidden());
+    await list.locator('#settings').click();
     assert(await list.locator('#add-printer').isVisible());
+    assert(await list.locator('#settings-printer').isHidden());
+    await list.keyboard.press('Escape');
     if(mixed){
       for(const width of [1280,390]) await checkSize(list,width,'families');
       let live=0, frames=0;
@@ -189,6 +236,7 @@ async function run() {
     assert(await list.locator('#directory').isHidden());
     assert.equal(new URL(list.url()).searchParams.get('printer'),a);
     await checkSize(list,1280,'single');
+    await list.locator('#settings').click();
     await list.locator('#add-printer').click();
     assert.equal(await list.locator('#setup-command').textContent(),'./clawprint printers connect '+editorID);
     await checkSize(list,1280,'add');
@@ -196,10 +244,10 @@ async function run() {
     await checkSize(list,390,'single');
     assert(await list.locator('#add-printer').isHidden());
     await list.locator('#access').click();
-    await list.locator('#add-access').click();
-    await list.locator('#setup-close').click();
-    assert(await list.locator('#add-mobile span').isVisible());
-    await list.locator('#add-mobile').click();
+    await list.keyboard.press('Escape');
+    await list.locator('#settings').click();
+    assert(await list.locator('#add-printer').isVisible());
+    await list.locator('#add-printer').click();
     if (!await list.locator('#setup-check').isVisible()) await list.locator('#setup-instructions summary').click();
     await list.route('**/watch/printers/'+a+'/status', async route=>{
       const response=await route.fetch(), report=await response.json();

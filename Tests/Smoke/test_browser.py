@@ -50,6 +50,14 @@ def enrollment():
     import test_enrollment as setup
     phone, instance, printer = setup.start()
     login = setup.editors.sign_in()
+    import base64
+    rid = setup.get(twin.PHONE, phone)["printers"][0]["id"]
+    route = twin.PHONE + "/" + rid + "/personality"
+    target = setup.get(route, phone)["target"]
+    display = dict(name="Studio", welcome="Hi", adhesion="First layer done.", camera="Where's the feed?",
+                   finished="<img src=test> All done.", frames=[0, 1, 2, 3],
+                   rgba=base64.b64encode(bytes([127, 91, 230, 255]) * 384**2).decode("ascii"))
+    setup.web.fetch(route, {**phone, "X-Clawprint-Target": target}, 200, {"quiet":False, "pack":display})
     script = Path(__file__).with_name("browser.cjs")
     with subprocess.Popen(["node", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:

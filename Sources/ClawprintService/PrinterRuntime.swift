@@ -247,6 +247,7 @@ struct PrinterRuntime: Sendable {
             onRegister: { device in await coordinator?.registered(device) })
         endpoint.guardedSend = { command, check in try await connection.send(command, authorized: check) }
         endpoint.scope = scope
+        if let scope { endpoint.personality = PrinterPersonality(scope: scope) }
         endpoint.viewers = viewers
         endpoint.webDirectory = URL(fileURLWithPath: environment["CLAWPRINT_WEB"] ?? "/app/web", isDirectory: true)
         endpoint.behindProxy = environment["CLAWPRINT_TLS"] == nil

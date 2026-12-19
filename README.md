@@ -108,7 +108,7 @@ In **Settings → Alert types** (TestFlight build 6 or later), choose which even
 
 **Check the first layer** waits for 15 seconds of continued printing after the layer counter changes from 1 to 2. It asks you to look for lifting or gaps. A pause, inspection or gap in printer reports can delay or skip the reminder.
 
-In **Settings → Personality**, preview the built-in packs, make one to share, or pick Quiet. Packs stay on your phone. [See how the options work](QUICKSTART.md#choose-what-reaches-your-phone).
+In the 0.7 preview with the matching iPhone app, open **Settings → Notifications** for this phone’s preferences. **Settings → Personality** belongs to the selected printer. A setup admin can share a pack with all its iPhone and browser viewers or choose Quiet. Other packs stay on the phone. Earlier builds keep the choice local. [See how sharing works](QUICKSTART.md#choose-a-printer-personality).
 
 Leave the server awake and online. [See what’s shared](SECURITY.md#optional-notifications).
 
@@ -270,10 +270,10 @@ On a fresh host, connect your first printer with `./clawprint setup`. Enter the 
 
 **One printer? You’re done.** Clawprint opens the camera and job directly. **All printers** appears only when your device can see two or more machines.
 
-**To add another printer**, first designate a trusted iPhone once. Run `./clawprint devices` on the server, match the phone’s ID in **… → Add printer**, then run `./clawprint printers admin PHONE_ID on`. A shared proxy installation can use `proxy` for the whole login.
+**To add another printer**, first designate a trusted iPhone once. Run `./clawprint devices` on the server, match the **Device ID** in **… → Settings → Connection**, then run `./clawprint printers admin PHONE_ID on`. A shared proxy installation can use `proxy` for the whole login.
 
-- **On iPhone**, open **… → Add printer**. Enter a name, private IPv4 address, serial number and LAN access code. Confirm the address.
-- **On the web**, choose **Add printer**. On the iPhone, choose **Add printer → Approve browser** and enter the eight digits shown on the dashboard. The form opens in that browser. Approval lasts for the current browser login.
+- **On iPhone**, open **… → Settings → Connection → Add printer**. Enter a name, private IPv4 address, serial number and LAN access code. Confirm the address.
+- **On the web**, open the gear and choose **Add printer**. On the admin iPhone, choose **Settings → Connection → Approve browser** and enter the eight digits shown on the dashboard. The form opens in that browser. Approval lasts for the current browser login.
 
 The server checks for a matching report before saving. The new printer starts in view-only mode and appears on the admin phone and its approved browsers. [See setup, sharing and revocation](QUICKSTART.md#add-a-second-printer) for other devices and roles.
 

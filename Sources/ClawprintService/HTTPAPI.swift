@@ -13,6 +13,7 @@ import NIOCore
 public struct HTTPAPI: Sendable {
     var scope: PrinterScope?
     var setup: PrinterSetupService?
+    var personality: PrinterPersonality?
     var guardedSend: (@Sendable (PrinterCommand, @escaping @Sendable () -> Bool) async throws -> Void)?
     public var apiToken: String
     public var pairing: Pairing?

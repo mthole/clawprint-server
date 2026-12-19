@@ -85,6 +85,32 @@ def check(via):
     assert len(get(BROWSER, unrelated)["printers"]) == 1
     web.fetch(f"{BROWSER}/{uid}/status", unrelated, 404)
     web.fetch(f"{PHONE}/{uid}/commands", owner, 403, {})
+    # Changing the shared display needs setup authority and a current grant.
+    # The printer itself stays view-only, including when offline.
+    path, view = f"{PHONE}/{uid}/personality", f"{BROWSER}/{uid}/personality"
+    old = get(path, phone)
+    target = {**phone, "X-Clawprint-Target": old["target"]}
+    pack = dict(name="Sprout", welcome="Hi", adhesion="Hello", camera="Oh", finished="Hooray")
+    select = {"quiet":False, "pack":pack}
+    assert "pack" not in old and "target" not in get(view, browser)
+    web.fetch(view, unrelated, 404)
+    web.fetch(path, {}, 401)
+    web.fetch(path, phone, 409, select)
+    web.fetch(path, {**target, **editors.origin}, 403, select)
+    web.fetch(path, target, 400, {})
+    web.fetch(path, target, 400, dict(select, quiet=True))
+    web.fetch(path, target, 400, dict(select, pack=dict(pack, rgba="AAAA")))
+    primary = result["printers"][0]["id"]
+    web.fetch(f"{PHONE}/{primary}/personality", target, 409, select)
+    web.fetch(path, target, 200, select)
+    web.fetch(path, target, 409, {"quiet":True})
+    saved = get(view, browser)
+    assert saved["pack"] == pack and "target" not in saved and saved["revision"] != old["revision"]
+    assert "pack" not in get(f"{PHONE}/{primary}/personality", phone)
+    updated = get(PHONE, phone)["printers"][1]
+    assert updated["personality"] == dict(name=pack["name"], revision=saved["revision"])
+    assert "finished" not in str(updated["personality"])
+    assert not any(updated[k] for k in ("writable","controls","usage"))
     time.sleep(4)
     for route, auth in ((PHONE, phone), (BROWSER, browser)):
         frame = web.fetch(f"{route}/{uid}/camera/frame.jpeg", auth)[0]
@@ -93,15 +119,23 @@ def check(via):
     stack.compose("up", "-d", "--wait", "--wait-timeout", "90")
     assert get(BROWSER, browser)["setupAccess"] == "approved"
     assert get(PHONE, phone)["printers"][1]["id"] == uid
+    assert get(view, browser) == saved
     viewer = get(BROWSER, browser)["setupClient"]
     stack.operator("printers", "grant", uid, viewer)
     stack.operator("printers", "revoke", uid, viewer)
+    web.fetch(view, browser, 404)
+    latest = get(path, phone)
+    current = {**phone, "X-Clawprint-Target": latest["target"]}
+    web.fetch(path, current, 200, {"quiet":True})
+    assert "pack" not in get(path, phone)
     web.fetch(f"{BROWSER}/{uid}/status", browser, 404)
     assert get(BROWSER, browser)["setupAccess"] == "approved"
     assert len(get(PHONE, phone)["printers"]) == 2
     stack.operator("printers", "admin", get(PHONE, phone)["setupClient"], "off")
     assert get(BROWSER, browser)["setupAccess"] == "request"
     web.fetch(f"{BROWSER}/{uid}/status", browser, 404)
+    web.fetch(path, current, 403, select)
+    assert "target" not in get(path, phone)
     web.fetch(add, headers, 409 if via == "browser" else 403, dict(printer, serial="EXAMPLEH2C00003"))
     print("PASS", via, "live registration, read-only camera, approval, restart and revocation", flush=True)
 

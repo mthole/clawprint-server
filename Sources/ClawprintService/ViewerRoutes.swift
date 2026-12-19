@@ -104,6 +104,18 @@ extension HTTPAPI {
         let api = self
         let suffix = scoped ? "/printers/" + (scope?.id ?? "") : ""
         let web = router.group(RouterPath("watch" + suffix))
+        if scoped, let personality, let scope {
+            web.get("personality") { request, _ in
+                let token = Self.webToken(request)
+                guard api.isViewerTransport(request), let role = await viewers.role(token) else {
+                    return Response(status: .unauthorized)
+                }
+                guard let permit = scope.permit(viewers.principal(token, role: role)) else { return Response(status: .notFound) }
+                let result = try await PrinterPersonality.response(personality.view(permit))
+                guard permit.valid() else { return Response(status: .notFound) }
+                return result
+            }
+        }
         web.get("status") { request, _ in
             guard api.isViewerTransport(request), let role = await viewers.role(Self.webToken(request)) else {
                 return Response(status: .unauthorized, headers: [.cacheControl: "no-store"])

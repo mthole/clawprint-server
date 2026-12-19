@@ -168,12 +168,123 @@ function racks(units) {
   if (focus>=0) rack.querySelectorAll('button')[focus]?.focus({preventScroll:true});
 }
 
+// A browser receives just the current printer's display copy. Artwork stays
+// in memory and is fetched once per revision, outside the status poll.
+const personality = (() => {
+  let key, requested, pack, sheet, data, moment, dismissed, nextRetry=0;
+  const labels=['Pairing','First layer','Camera offline','Print finished'];
+  const fields=['welcome','adhesion','camera','finished'];
+  const note=$('personality-note');
+  function avatar(index) {
+    if (!sheet) {
+      const letter=node('span','pack-avatar',pack ? Array.from(pack.name)[0] : '');
+      if (!pack) letter.append(icon('printer'));
+      letter.setAttribute('aria-hidden','true');
+      return letter;
+    }
+    const image=node('canvas','pack-avatar');
+    image.width=image.height=192;
+    image.setAttribute('aria-hidden','true');
+    const pose=pack.frames?.[index] ?? 0;
+    image.getContext('2d').putImageData(sheet,-192*(pose%2),-192*Math.floor(pose/2));
+    return image;
+  }
+  function pixels(p) {
+    if (!p?.rgba) return null;
+    if (p.frames && (p.frames.length!==4 || !p.frames.every(n=>Number.isInteger(n)&&n>=0&&n<4))) throw new Error();
+    const side=p.frames?384:192;
+    if (p.rgba.length!==side*side*4/3*4) throw new Error();
+    const bytes=atob(p.rgba);
+    if (bytes.length!==side*side*4) throw new Error();
+    const buffer=new Uint8ClampedArray(bytes.length);
+    for (let i=0;i<buffer.length;i++) buffer[i]=bytes.charCodeAt(i);
+    return new ImageData(buffer,side,side);
+  }
+  function clear() {
+    requested?.abort();
+    requested=key=pack=sheet=data=moment=dismissed=null;
+    nextRetry=0;
+    note.hidden=true;
+    $('settings-printer').hidden=true;
+    $('personality-preview').open=false;
+    for (const id of ['personality-art','pack-moments','personality-name','settings-name','pack-message','note-art'])
+      $(id).replaceChildren();
+  }
+  function render() {
+    const p=data?.printer;
+    let index=-1;
+    if (data?.camera && $('live').textContent==='Offline') index=2;
+    else if (data?.fresh && p && !p.issue && !data.alerts?.some(a=>!a.dismissed)) {
+      if (p.state==='FINISH') index=3;
+      if (p.state==='RUNNING' && p.layer===2 && p.firstLayerChecked===true) index=1;
+    }
+    const changed=index!==moment;
+    if (changed) { dismissed=null; moment=index; }
+    const line=pack?.[fields[index]];
+    note.hidden=!line || index===dismissed;
+    if (!note.hidden && (changed || $('pack-message').textContent!==line)) {
+      $('note-art').replaceChildren(avatar(index));
+      text('pack-message',line);
+    }
+  }
+  async function load(id,revision) {
+    const ticket=requested=new AbortController();
+    const timeout=setTimeout(()=>ticket.abort(),8000);
+    try {
+      const res=await fetch('/watch/printers/'+id+'/personality',{cache:'no-store',signal:ticket.signal});
+      if (ticket!==requested) return;
+      if (res.status===401) return locked('This browser is no longer paired. Use a new code.');
+      if (res.status===403 || res.status===404) return clear();
+      if (!res.ok) throw new Error();
+      const value=await res.json();
+      if (ticket!==requested) return;
+      if (value.id!==id || value.revision!==revision || !value.pack) throw new Error();
+      sheet=pixels(value.pack);
+      pack=value.pack;
+      $('personality-art').replaceChildren(avatar(3));
+      $('pack-moments').replaceChildren(...fields.map((field,i)=>{
+        const row=node('div','pack-pose'), message=node('div');
+        message.append(node('small','',labels[i]),document.createTextNode(pack[field] || 'Quiet'));
+        row.append(avatar(i),message);
+        return row;
+      }));
+      render();
+    } catch {
+      if (ticket!==requested) return;
+      nextRetry=Date.now()+15000;
+      text('pack-moments','Preview unavailable. Retrying…');
+    } finally {
+      clearTimeout(timeout);
+      if (requested===ticket) requested=null;
+    }
+  }
+  function update(context,printer) {
+    const info=printer?.personality;
+    if (!info) { if (key) clear(); return; }
+    const latest=[context.instance,context.setupClient,printer.id,info.revision].join('/');
+    if (latest!==key) {
+      clear();
+      key=latest;
+      $('settings-printer').hidden=false;
+      text('settings-name',printer.label);
+      text('personality-name',info.unavailable?'Unavailable':info.name || 'Quiet');
+      $('personality-art').replaceChildren(avatar(3));
+      text('pack-moments',info.unavailable?'This printer’s personality needs repair on the server.':
+        info.name?'Loading preview…':'Messages and portraits are off.');
+    }
+    if (!info.unavailable && info.name && !pack && !requested && Date.now()>=nextRetry) load(printer.id,info.revision);
+  }
+  $('hide-note').onclick=()=>{ dismissed=moment; note.hidden=true; };
+  return {clear,update,render,status(value) { data=value; render(); }};
+})();
+
 // All clients request the same local named stream. Do not retain a hidden player.
 let player, library, objectURL, standbyTimer, stillTimer, watchdog;
 let generation = 0, mode = 'off', paired = false, hasCamera = false, framesOnly = false;
 function canPlay() { return paired && hasCamera && (!document.hidden || document.fullscreenElement); }
 function videoLabel(value, live=false) {
   text('live',value);
+  personality.render();
   $('live').classList.toggle('on',live);
 }
 function stopPlayer() {
@@ -374,6 +485,9 @@ function locked(reason='') {
   $('app').hidden = true;
   $('printer-grid').replaceChildren();
   printerSetup.reset();
+  personality.clear();
+  $('settings-dialog').close();
+  text('settings-scope','');
   directoryKey=lastList=selectedSummary=null;
   selectedID=route.get('printer');
   watchRoot='/watch';
@@ -403,6 +517,7 @@ function refresh(data) {
   text('online', data.online?'Connected':'Offline');
   $('online').classList.toggle('ok',data.online);
   editorUI.update(data);
+  personality.status(data);
   issue('notice',!data.fresh&&data.online?'Waiting for a fresh printer report. Controls are unavailable.':
     data.alerts?.length?'':data.printer?.issue || '');
   renderJob(data.printer,data.lastReport);
@@ -430,7 +545,7 @@ const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 // dialog, never in storage, page URLs, analytics, console output or history.
 const printerSetup = (() => {
   const dialog=$('printer-setup'), form=$('printer-form');
-  const actions=[$('add-printer'),$('add-mobile'),$('add-first'),$('add-access')];
+  const actions=[$('add-printer'),$('add-first')];
   let latest, pending, timer;
   function clearCode() {
     clearInterval(timer);
@@ -525,18 +640,17 @@ const printerSetup = (() => {
       requestCode();
     } else if (access==='approved' && dialog.open) $('printer-label').focus();
   }
-  function update({setupClient,setupAccess,setupSession,instance,printers},detail) {
+  function update({setupClient,setupAccess,setupSession,instance,printers}) {
     if (typeof setupClient!=='string' || !/^(?:web|editor)-[a-f0-9]{12}$/.test(setupClient)
         || typeof instance!=='string' || !instance) return reset();
     if (pending && (pending.client!==setupClient || pending.instance!==instance)) close();
     if (pending && pending.access===setupAccess && pending.session!==setupSession) close();
     latest={client:setupClient,instance,access:setupAccess,session:setupSession,ids:new Set(printers.map(p=>p.id))};
     const count=printers.length;
-    const single=count===1 && detail;
     $('add-first').hidden=count!==0;
-    $('add-printer').hidden=count===0 || (count>=4 && setupAccess!=='request') || (count>1 && detail);
-    $('add-printer').classList.toggle('single-printer',single);
-    $('add-mobile').hidden=$('add-access').hidden=!single;
+    $('add-printer').hidden=count>=4 && setupAccess!=='request';
+    const names=count===1?'1 printer':count+' printers';
+    text('settings-scope',names+(setupAccess==='approved'?' · Approved for setup':' · Browser paired'));
     if (!pending) return;
     if (pending.access!==setupAccess) {
       // Approval can also unlock earlier machines added by the same owner.
@@ -575,7 +689,7 @@ const printerSetup = (() => {
   }
   for (const button of actions) button.onclick=()=>{
     if (!latest) return;
-    $('access-dialog').close();
+    $('settings-dialog').close();
     pending={...latest,key:'[]'};
     $('setup-command').replaceChildren('./clawprint printers connect ',node('span','',pending.client));
     show(pending.access);
@@ -736,6 +850,7 @@ function directoryMode(show) {
   $('directory').hidden=!show;
   $('access').hidden=$('alerts').hidden=show;
   if (!show) return;
+  personality.clear();
   if (mode!=='off') stopPlayer();
   if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   feed.classList.remove('expanded');
@@ -827,7 +942,8 @@ async function poll() {
     const printer=list.find(p=>p.id===selectedID);
     // The directory supersedes an older overview even if the remaining
     // printer's status times out. Do not leave revoked jobs or setup links.
-    printerSetup.update(data,!!printer);
+    printerSetup.update(data);
+    personality.update(data,printer);
     directoryReady=true;
     if (printer && !$('directory').hidden) {
       $('directory').hidden=true;
@@ -899,7 +1015,12 @@ $('pair').onsubmit = async e => {
     issue('login-error','Couldn’t pair. Open the HTTPS address printed by the server and try again.');
   } finally { $('connect').disabled = false; }
 };
-$('leave').onclick = () => {issue('logout-error','');$('signout').showModal();};
+text('settings-host',location.host);
+$('settings').onclick = () => {
+  $('personality-preview').open=false;
+  $('settings-dialog').showModal();
+};
+$('leave').onclick = () => {$('settings-dialog').close();issue('logout-error','');$('signout').showModal();};
 $('stay').onclick = () => $('signout').close();
 $('confirm').onclick = async () => {
   $('confirm').disabled = true;
@@ -912,6 +1033,7 @@ $('confirm').onclick = async () => {
 };
 function suspend() {
   printerSetup.hide();
+  personality.clear();
   clearTimeout(pollTimer);
   ++requestSequence;
   if (mode!=='off') stopPlayer();

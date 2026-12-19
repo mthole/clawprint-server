@@ -78,12 +78,12 @@ The preview supports up to four compatible Bambu Lab printers, including mixed m
 ### From the app or dashboard
 
 1. [Install the server](#install) and connect its first printer. On an existing installation, keep your current pairing. Use the 0.7 preview with the matching app. The original printer is visible to every paired client within its role.
-2. **Choose a setup admin once.** Open **… → Add printer** on the paired iPhone. Match the ID shown there with `./clawprint devices` on the server. Run `./clawprint printers admin PHONE_ID on`, replacing `PHONE_ID` with that ID. The phone can now add printers directly and approve browsers. On an advanced installation with a shared bearer, `proxy` designates everyone who uses that login.
-3. **On iPhone**, choose **… → Add printer**. **On the web**, choose **Add printer** in the top bar or the footer on narrow screens. On first use, open **Add printer → Approve browser** on the admin phone and enter the eight digits from your own browser. Confirm on the phone. The code expires in five minutes. The approval lasts until browser sign-out, revocation or session expiry.
+2. **Choose a setup admin once.** Open **… → Settings → Connection** on the paired iPhone. Match the **Device ID** with `./clawprint devices` on the server. Run `./clawprint printers admin PHONE_ID on`, replacing `PHONE_ID` with that ID. The phone can now add printers directly and approve browsers. On an advanced installation with a shared bearer, `proxy` designates everyone who uses that login.
+3. **On iPhone**, choose **… → Settings → Connection → Add printer**. **On the web**, open the gear and choose **Add printer**. On first use, open **Settings → Connection → Approve browser** on the admin phone and enter the eight digits from your own browser. Confirm on the phone. The code expires in five minutes. The approval lasts until browser sign-out, revocation or session expiry.
 4. Enter a display name, the printer’s private IPv4 address, its serial number and LAN access code. Look in the printer’s network settings and device information. Confirm the address before sending the code. Clawprint checks for a matching status report, then opens the printer for viewing. On failure, recheck the details and re-enter the code. A duplicate serial or IP address is rejected.
 5. Check the camera and AMS against the intended machine. Existing printers keep reporting during setup. Video can reconnect briefly when the camera list changes.
 
-The admin login and its approved browsers can view printers added through that login. Existing controls and Home Assistant permissions stay separate. New printers start with controls, automatic deductions, drying and alerts off. If more than one machine is visible, use **All printers → +**. If none are visible, use **Add printer** on the empty screen.
+The admin login and its approved browsers can view printers added through that login. Existing controls and Home Assistant permissions stay separate. New printers start with controls, automatic deductions, drying and alerts off. Use the same Settings menu from a printer or from **All printers**. If none are visible, use **Add printer** on the empty screen.
 
 **Manage access.** Use `./clawprint printers admin PHONE_ID off` to remove setup authority and the linked browser approvals. Direct grants stay in place. Use `./clawprint viewers revoke VIEWER_ID` to sign out one browser. To share an existing printer or to connect without making a phone an admin, choose **Connect through the server owner** in the browser or follow the non-admin iPhone guide. Match the device ID on the screen before running `./clawprint printers connect CLIENT` and confirm the selection in the terminal.
 
@@ -152,11 +152,21 @@ With TestFlight build 6 or later and server 0.6 or later, open **… → Setting
 
 **Check the first layer** is a reminder to inspect your plate. Clawprint waits until the printer has reported both the first and second layers and kept printing for 15 seconds. An inspection, a pause or interrupted reports can delay or skip the reminder. A very short print may finish without it.
 
-**… → Settings → Personality** is local to the iPhone. Pick a built-in pack, create your own or preview a shared `.clawpack` file. Quiet hides character messages. The printer and server keep operating as usual.
+In the matching 0.7 app preview, **… → Settings → Notifications** groups the settings for this iPhone. **Printer updates** lets you choose which printers to follow and customize their alerts.
 
 The hosted relay handles Apple delivery using outbound connections. The computer and phone need outbound HTTPS to `clawprint-push.crashprone.com` during setup, and the iPhone must be able to reach Apple. If setup stalls, check the host clock, DNS, firewall and iPhone permissions. Reopen the app on home Wi-Fi and retry. A sleeping computer can’t report events. The camera, history and controls still require a route to your server.
 
 The relay receives event types, timing, progress, random event identifiers and notification routing information. Files, camera images, printer names and LAN credentials stay on your network. See [Security and privacy](SECURITY.md#optional-notifications).
+
+### Choose a printer personality
+
+Each printer starts on **Quiet**. With the matching 0.7 preview, everyone who can see the printer shares its portraits and messages on iPhone and the web. On the dashboard, open the printer, then the gear and **Personality** to preview them.
+
+1. On a [setup admin’s iPhone](#add-a-second-printer), open the printer and choose **… → Settings → Personality**. From **All printers**, choose the printer by name under **Printer personalities** in Settings.
+2. Preview a built-in pack or one from **My packs**. You can create or import a pack privately first.
+3. To share, choose **Use on printer…**, review the printer name and confirm **Set personality**. Choose **Quiet** to turn off the shared messages.
+
+The server saves the chosen name, four lines and display artwork. Editing or deleting a local pack leaves the shared copy alone. Confirm again to publish edits. Other printers, notification preferences and controls stay unchanged. Earlier versions use the phone’s local selection.
 
 ## Paired phones
 

@@ -24,6 +24,7 @@ struct PrinterSummary: Encodable, Sendable {
     let notifications: Bool
     let notificationScope: String?
     let notificationTransport: String?
+    let personality: PrinterPersonality.Summary?
 
     init(_ api: HTTPAPI, permit: PrinterPermit, home: Bool) async {
         let r = await api.monitor.report
@@ -50,6 +51,7 @@ struct PrinterSummary: Encodable, Sendable {
         writable = permit.edit
         controls = permit.edit && api.commandsEnabled && r.recent(at: .now, within: 12)
         usage = permit.edit && api.usageEnabled
+        personality = home ? nil : await api.personality?.summary
         let phone = !home && permit.principal.isPhone
         notifications = phone && (api.relay != nil || api.pushesEnabled)
         notificationTransport = notifications ? (api.pairing == nil ? "push" : HostedRelay.feature) : nil
@@ -141,6 +143,7 @@ extension HTTPAPI {
             let path = catalog.group(RouterPath(scope.id)).add(middleware: PrinterAuth(scope: scope, pairing: pairing))
             endpoint.addPrinterRoutes(path, scoped: true)
             endpoint.addNotificationRoute(path)
+            endpoint.addPersonalityRoutes(path)
             path.get("camera/**") { request, context in
                 let resource = context.parameters.getCatchAll().joined(separator: "/")
                 return try await endpoint.video(resource, query: request.uri.query)
